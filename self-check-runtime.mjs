@@ -139,7 +139,9 @@ function makeContext(settingsService) {
 		routes: [],
 		effects: 0,
 		/** The live agent registry the build route reads. */
-		agents: new Map()
+		agents: new Map(),
+		/** The registry `list_running_agent` enumerates: its own set, so those fixtures never disturb the build route. */
+		registry: new Map()
 	};
 	/** Every logger call, so a check can read the judgement trail back. */
 	const logged = [];
@@ -150,7 +152,18 @@ function makeContext(settingsService) {
 			error: (...args) => logged.push(args)
 		},
 		// The delegation gate resolves its credential on every judged call.
-		get: (name) => (name === 'credentials' ? { resolve: async () => ({ value: 'stub-credential' }) } : undefined),
+		get(name) {
+			if (name === 'credentials') return { resolve: async () => ({ value: 'stub-credential' }) };
+			// `list_running_agent` resolves the live registry per call. A Map here
+			// lets the check below install exactly the agents it needs.
+			if (name === 'agents') {
+				return {
+					get: (id) => captured.registry.get(id),
+					list: () => [...captured.registry.values()]
+				};
+			}
+			return undefined;
+		},
 		on(name, handler) {
 			const list = captured.handlers.get(name) ?? [];
 			list.push(handler);
@@ -170,7 +183,20 @@ function makeContext(settingsService) {
 			register(definition) {
 				captured.projections.set(definition.key, definition);
 			},
-			stateOf: (session, key) => session.projected.get(key)
+			stateOf: (session, key) => session.projected.get(key),
+			// `list_running_agent` reads labels through this cut. Each fixture stores
+			// the unit's STATE, so apply the kernel's wire views for the two keys the
+			// tool asks for: `subagent` is `{ identity }` and views to the identity
+			// (or null), while `title` views to its own text.
+			snapshot(session, keys) {
+				const values = {};
+				for (const key of keys ?? []) {
+					if (session.projected?.has(key) !== true) continue;
+					const state = session.projected.get(key);
+					values[key] = key === 'subagent' ? (state.identity ?? null) : state;
+				}
+				return { values };
+			}
 		},
 		tools: {
 			register(definition) {
@@ -347,12 +373,13 @@ try {
 
 // --- the merge's registration surface (§6.3) ---------------------------------
 same(captured.injects, [
-	['llm', 'systemPrompt', 'sessionProjections', 'tools', 'subagents'],
+	['llm', 'systemPrompt', 'sessionProjections', 'tools'],
 	['settings'],
 	['webServer', 'agents'],
 	['webServer', 'settings']
 ], 'the four inject groups are exactly the documented ones');
-same(captured.injectedWith, ['llm', 'systemPrompt', 'sessionProjections', 'tools', 'subagents'], 'the mode wiring owns the first inject');
+same(captured.injectedWith, ['llm', 'systemPrompt', 'sessionProjections', 'tools'], 'the mode wiring owns the first inject');
+ok(!captured.injectedWith.includes('subagents'), 'the first inject no longer requires the subagent service: list_running_agent reads the live registry instead');
 
 eq(captured.projections.has('mode'), true, 'the merged plugin registers the mode projection');
 eq(captured.projections.has('cursorPlan'), false, 'the legacy cursorPlan projection is gone');
@@ -395,6 +422,70 @@ const toolOf = (name) => captured.tools.find((entry) => entry.name === name);
 const planTool = toolOf('create_plan');
 same(captured.tools.map((entry) => entry.name).sort(), ['create_plan', 'list_running_agent'], 'the two model-facing tools, and no third');
 eq(toolOf('request_more_edits'), undefined, 'the quota request tool is gone with the quota mechanism (2026-11-16)');
+
+// --- list_running_agent reads the live registry, not the catalog -------------
+//
+// Regression guard for 2026-11-20. The tool used to enumerate children through
+// `host.subagents.listChildren` / `listDescendants`: 740 serial cold catalog
+// reads took 61-83 s on a 740-child tree, and an EMPTY answer still walked the
+// whole tree. The stub host has NO `subagents` object at all, so every assertion
+// below fails on that implementation (the empty-registry one throws outright) —
+// which is exactly why the old check, which never reached execute(), passed.
+const runningTool = toolOf('list_running_agent');
+function fakeChild(id, header, status, label) {
+	const session = { id, header: { id, createdAt: 0, isSeeded: false, ...header }, projected: new Map() };
+	// The unit's own state; the stub's snapshot applies the kernel's view.
+	if (label !== undefined) session.projected.set('subagent', { identity: { mode: 'continuable', label, seq: 0 } });
+	return { id, status, session };
+}
+const childHeader = { origin: 'subagent', parentSession: 'caller', delegationDepth: 1 };
+const grandHeader = { origin: 'subagent', parentSession: 'child-a', delegationDepth: 2 };
+captured.registry.set('caller', fakeChild('caller', {}, 'running'));
+captured.registry.set('child-a', fakeChild('child-a', childHeader, 'running', 'child-a task'));
+captured.registry.set('child-b', fakeChild('child-b', childHeader, 'running', 'child-b task'));
+captured.registry.set('grandchild', fakeChild('grandchild', grandHeader, 'running', 'grandchild task'));
+captured.registry.set('idle-child', fakeChild('idle-child', childHeader, 'idle', 'idle task'));
+captured.registry.set('sibling-root', fakeChild('sibling-root', {}, 'running'));
+
+const runList = (args = {}) => runningTool.execute(args, { agent: captured.registry.get('caller') });
+
+// ① default: direct running children only, in the pre-change row shape.
+const direct = await runList();
+same(direct.map((row) => row.id).sort(), ['child-a', 'child-b'], '① default lists direct running children only (no grandchild, no idle child, no sibling root)');
+same(Object.keys(direct[0] ?? {}).sort(), ['id', 'label', 'status'], '① default rows carry exactly id/label/status — the shape callers already parse');
+eq(direct.find((row) => row.id === 'child-a')?.label, 'child-a task', "① label is the child's own creation label");
+
+// ② include_descendants: everything below the caller, with parent and depth.
+const all = await runList({ include_descendants: true });
+same(all.map((row) => row.id).sort(), ['child-a', 'child-b', 'grandchild'], '② include_descendants adds the grandchild');
+same(
+	all.find((row) => row.id === 'grandchild'),
+	{ id: 'grandchild', label: 'grandchild task', status: 'running', parent: 'child-a', depth: 2 },
+	'② the grandchild reports its direct parent and edge distance 2 (a direct child is 1)'
+);
+same(
+	all.find((row) => row.id === 'child-a'),
+	{ id: 'child-a', label: 'child-a task', status: 'running', parent: 'caller', depth: 1 },
+	'② a direct child reports parent=caller depth=1'
+);
+
+// ③ no live agent at all: an empty array, not a throw. The caller object stays
+// outside the registry, which is exactly what an empty tree looks like.
+const savedRegistry = new Map(captured.registry);
+const callerAgent = captured.registry.get('caller');
+captured.registry.clear();
+same(await runningTool.execute({}, { agent: callerAgent }), [], '③ an empty registry answers [] (the catalog version threw: no host.subagents)');
+same(await runningTool.execute({ include_descendants: true }, { agent: callerAgent }), [], '③ an empty registry answers [] in descendant mode too');
+for (const [id, agent] of savedRegistry) captured.registry.set(id, agent);
+
+// ④ the caller is never one of its own rows.
+ok(!direct.some((row) => row.id === 'caller'), '④ the caller is excluded from the direct list');
+ok(!all.some((row) => row.id === 'caller'), '④ the caller is excluded from the descendant list');
+
+// Unchanged fallback: a child with no creation label and no title.
+captured.registry.set('bare', fakeChild('bare', childHeader, 'running'));
+eq((await runList()).find((row) => row.id === 'bare')?.label, '(no label)', 'a child with no label and no title keeps the (no label) fallback');
+captured.registry.delete('bare');
 
 // --- one handler per hook (§5.4a), plus the 0.2.1 todos handover ------------
 //
