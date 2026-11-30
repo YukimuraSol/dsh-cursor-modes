@@ -590,9 +590,11 @@ for (const word of ['request_more_edits', 'tool-call budget', 'budget', 'quota',
 // 7. the two Build buttons (lib/build.js)
 // ===========================================================================
 const HANDOFF =
-	'When you delegate, give each worker the plan file path, the part it owns,'
-	+ ' and its own slice of the checklist written into the prompt — and have it read the plan file itself;'
-	+ ' never paste the plan body into a worker prompt.'
+	'When you delegate, dispatch each worker with `subagent_fork`'
+	+ ' — the child already carries this conversation, so its prompt holds this job and its acceptance criteria,'
+	+ ' not the background it can already see.'
+	+ ' Give it the plan file path, the part it owns, and its own slice of the checklist written into the prompt'
+	+ ' — and have it read the plan file itself; never paste the plan body into a worker prompt.'
 	+ ' Start every worker prompt with this order: before you touch anything, write those items as your own todo list,'
 	+ ' then work through it in order and keep it current.'
 	+ ' Keep the checklist in the workers\' hands: do not write your own todo list in this conversation'

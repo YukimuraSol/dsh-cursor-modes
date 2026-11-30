@@ -504,7 +504,7 @@ ok(sw.isBuildClick(build.buildMessage('multi')) === true, 'the message the host 
 ok(sw.isBuildClick(build.buildMessage('default')) === true, 'both build messages are recognised');
 eq(build.buildMessage('multi').source.summary, 'The user clicked Build in Multi.', 'the summary is bare — only the body quotes the label');
 const instruction = 'Implement the plan as specified. The plan file is in your context history; the plan body is NOT. Read it before you start, do NOT edit the plan file itself, and do NOT create a new plan — the plan file stays for reference.';
-const handoff = ' When you delegate, give each worker the plan file path, the part it owns, and its own slice of the checklist written into the prompt — and have it read the plan file itself; never paste the plan body into a worker prompt. Start every worker prompt with this order: before you touch anything, write those items as your own todo list, then work through it in order and keep it current. Keep the checklist in the workers\' hands: do not write your own todo list in this conversation — the main thread assigns work and reports back.';
+const handoff = ' When you delegate, dispatch each worker with `subagent_fork` — the child already carries this conversation, so its prompt holds this job and its acceptance criteria, not the background it can already see. Give it the plan file path, the part it owns, and its own slice of the checklist written into the prompt — and have it read the plan file itself; never paste the plan body into a worker prompt. Start every worker prompt with this order: before you touch anything, write those items as your own todo list, then work through it in order and keep it current. Keep the checklist in the workers\' hands: do not write your own todo list in this conversation — the main thread assigns work and reports back.';
 // 2026-11-30: the reuse sentence is gone. Multi ends on the handoff.
 eq(build.buildText('multi'), 'The user clicked "Build in Multi". ' + instruction + handoff, 'the multi message, verbatim');
 const defaultTail = ' Start by turning the plan\'s execution-checklist section into your own todo list (`todo_write`), then execute it.';
@@ -526,7 +526,7 @@ eq(build.buildText('default', true), build.buildText('default'), 'the board neve
 ok(build.buildText('multi', true).length < build.buildText('multi').length, 'the board variant is the shorter of the two');
 // The two variants differ ONLY in their middle half-sentence (2026-11-30: the
 // shared reuse tail that used to close both is gone).
-eq(Buffer.byteLength(build.buildText('multi'), 'utf8'), 791, 'the no-board Multi message is 791 bytes');
+eq(Buffer.byteLength(build.buildText('multi'), 'utf8'), 970, 'the no-board Multi message is 970 bytes');
 eq(Buffer.byteLength(build.buildText('multi', true), 'utf8'), 621, 'the board Multi message is 621 bytes');
 ok(build.buildText('multi').startsWith('The user clicked "Build in Multi". ' + instruction), 'both variants share the verbatim opening');
 ok(build.buildText('multi').endsWith('the main thread assigns work and reports back.'), 'the no-board variant ends on the handoff itself');
