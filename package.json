@@ -34,6 +34,7 @@
 		"lib/create-plan-fold.js",
 		"lib/cursor-plan.js",
 		"lib/subagent-scope.js",
+		"lib/subagent-brief.js",
 		"lib/preset-derive.js",
 		"lib/fork-surface.js",
 		"lib/subagent-manager.js",

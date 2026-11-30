@@ -8,3 +8,4 @@ out/
 accept_out/
 __pycache__/
 *.vsix
+_reports/

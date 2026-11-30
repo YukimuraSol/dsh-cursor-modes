@@ -37,7 +37,12 @@ dsh-cursor-modes 全量回归测试清单
        node self-check-runtime.mjs
        node self-check-bridge.mjs
        node self-check-settings-ui.mjs
-       node self-check-subagent-todos.mjs
+       node self-check-plandoc.mjs
+       node self-check-guards.mjs
+       node self-check-archive.mjs
+       node self-check-model.mjs
+       node self-check-list.mjs
+       node self-check-names.mjs
        node self-check-fold.mjs          （Layer 2 现状是红的，见 CM-H-05 与已知问题 3）
 
   然后 CM-A（模式系统）-> CM-B（模式规则）-> CM-C（计划模式）-> CM-D（多任务）
@@ -465,10 +470,12 @@ allowConfidence: 0.8、workReject: 0.5（这些在 llm 后端下不参与判定�
   期望：退出码 0，末行 “settings-ui: <N> assertions passed”（上次记录 340）；它用假 React 渲染真 lib/client.js，断言地址规则（空是合法、ftp 与半截 scheme 被拒、尾斜杠被剥）、GATE_FIELDS 与 CONNECTION_FIELDS 的键与顺序、高级设置的折叠默认关、以及 locale/zh.json、locale/en.json 与内联字典**逐键相等**、所有用到的 key 两边都存在。
   源码：self-check-settings-ui.mjs:1-11（为什么用假 React 渲染真组件）+ :479-496（地址与字段断言）+ :501-522（两本字典的镜像断言）+ lib/client.js:787-812
 
-[CM-H-07] self-check-subagent-todos.mjs：清单交接的六条
-  操作：执行 node self-check-subagent-todos.mjs。
-  期望：退出码 0，末行 “checks: <N>, failures: 0”（上次记录 44/0）；断言：schema 补丁幂等、两种挂载顺序结果一致、无清单时立刻 settle、超时后放弃、只 latch startup 吸入的子代理、normalize 去重与状态三值。
-  源码：self-check-subagent-todos.mjs:14-25（六条断言清单）+ lib/subagent-todos.js:109（5000 ms 超时）+ :138-150（normalize）
+[CM-H-07] self-check-{guards,archive,model,list,names}.mjs：合并进来的子代理管理五份
+  操作：依次执行 node self-check-guards.mjs / self-check-archive.mjs / self-check-model.mjs / self-check-list.mjs / self-check-names.mjs。
+  期望：五份全部退出码 0，末行分别是 “all assertions passed”（前四份）与 “passed: 13, failed: 0”（names）。
+  说明：0.4.0 合并 dsh-subagent-manager 时整包搬入；0.5.3（2026-11-29）删掉了它的 todo 交接补丁（lib/subagent-todos.js 与 self-check-subagent-todos.mjs 一并删除），
+        清单改由 Build 尾巴、multitask 准则段与模式标记三处文字传达 —— 这三处的措辞由 self-check-policy / self-check-bridge / self-check-runtime 钉住。
+  源码：lib/{guards,archive,manifest,scan,layout}.js、lib/{model-policy,names,rename,runtime-patch}.js、lib/list-running-agent.js
 
 [CM-H-08] tools/judge-parity.mjs：两个判官的一致性
   操作：先 offline 跑 node tools/judge-parity.mjs --unit（不联网，只验解析器与请求体构造）；再按需跑 live 模式（需要 JEV 端点与 key）。
@@ -498,7 +505,7 @@ allowConfidence: 0.8、workReject: 0.5（这些在 llm 后端下不参与判定�
 [CM-I-01] 没有改动 @deepseek-ai 下的官方包
   操作：对比实例 node_modules/@deepseek-ai 下与本功能相关的包（至少 dsh-tool-subagent-control、dsh-tool-subagent、dsh-subagent、dsh-client-ui-plan）与你手里的上游同版本。
   期望：这些文件与上游一致（没有本地手改的 todos 参数、没有本地的 list_agents 段落）；本包的能力全部通过公开扩展点实现（tools/change、agent/created、tools/post-execute、systemPrompt、tools 注册）。
-  源码：lib/subagent-todos.js:1-48（为什么不再手改官方两个包）+ lib/list-running-agent.js:1-24（0.2.2 撤回官方补丁的说明）+ lib/index.js:1-28
+  源码：lib/list-running-agent.js:1-24（0.2.2 撤回官方补丁的说明）+ lib/subagent-manager.js:1-40（合并后仍不改官方包的理由；todos 补丁已于 2026-11-29 删除）+ lib/index.js:1-28
 
 [CM-I-02] 与官方 plan 模式的职责边界
   操作：同时打开官方 plan 模式与 Cursor Plan，观察 chip、闸门与工具目录。

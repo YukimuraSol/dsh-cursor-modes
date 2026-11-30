@@ -291,6 +291,10 @@ function makeSession(captured, id) {
 		deriveMessages() {
 			return session.history.slice();
 		},
+		/** The log the brief dedupe reads: `subagentBrief` checks for its own source form. */
+		snapshotEvents() {
+			return session.appended.map((event, seq) => ({ type: event.type, seq, time: 1, data: event.data }));
+		},
 		append(type, data) {
 			session.appended.push({ type, data });
 			for (const definition of captured.projections.values()) {
@@ -422,9 +426,12 @@ eq(JSON.stringify(forkProvider?.capabilities), JSON.stringify({ agentOptions: tr
 ok(typeof forkProvider?.prepareContinuable === 'function', 'it seeds through prepareContinuable, like the shipped fork provider');
 ok(typeof forkProvider?.start === 'undefined', 'and implements no start: the seed is the whole difference');
 
-// --- the seed itself: surface in, balanced append log out --------------------
+// --- the seed itself: surface in, a replayable log out -----------------------
 // A fake parent with the three things prepareContinuable reads, so the trimming
-// and renumbering rule is pinned without a real session log.
+// and the log skeleton are pinned without a real session log. The shape matters:
+// messages alone load fine at creation and fail on the NEXT load, where every
+// message must sit in an open turn and step and every tool/result needs the
+// tool/call that started it.
 const fakeParent = (events) => ({
 	surface: { nodes: events.map((_, i) => i) },
 	eventAt: (seq) => events[seq],
@@ -436,6 +443,7 @@ const userMsg = (id) => ({ id, role: 'user', source: { kind: 'user' }, content: 
 const assistantMsg = (id, blocks) => ({ id, role: 'assistant', source: { kind: 'model', provider: 'p', model: 'm' }, content: blocks });
 const resultMsg = (id, callId) => ({ id, role: 'tool', source: { kind: 'tool', callId }, toolCallId: callId, isError: false, content: [text('ok')] });
 const ev = (type, data, seq) => ({ type, seq, time: 1, data, surfaceOp: 'append' });
+const types = (seed) => seed.map((e) => e.type).join(',');
 
 const balanced = [
 	ev('user/message', userMsg('m1'), 0),
@@ -444,13 +452,21 @@ const balanced = [
 	ev('assistant/message', { turn: 1, step: 2, stream: [{ n: 1 }], message: assistantMsg('m4', [call('c2', 'subagent_fork')]) }, 3)
 ];
 const seedA = forkSurface.surfaceSeed(fakeParent(balanced));
-eq(seedA.length, 3, 'a seed ending on an unanswered call drops exactly that message');
+eq(types(seedA), 'turn/start,step/start,user/message,assistant/message,tool/call,tool/result,session/end-seed,step/end,turn/end',
+	'a seed is a whole replayable log: skeleton, the balanced surface, tool/call for each advertised call, then the closers');
 eq(seedA.every((e, i) => e.seq === i), true, 'the seed is renumbered from zero');
-eq(seedA.every((e) => e.surfaceOp === 'append'), true, 'every event is a plain append: the seed is a whole log, not an edit over one');
-eq(JSON.stringify(seedA.map((e) => e.type)), JSON.stringify(['user/message', 'assistant/message', 'tool/result']), 'the order of the surface is kept');
-eq(JSON.stringify(seedA[1].data.stream), '[]', 'the provider stream chunks are not copied; the validator only needs the array');
-eq(Object.keys(seedA[0].data).includes('content'), true, 'a user message is its own payload, not wrapped in {message}');
-eq(seedA[1].data.message.id, 'm2', 'the derived message keeps its durable id');
+eq(seedA.filter((e) => e.surfaceOp === 'append').map((e) => e.type).join(','), 'user/message,assistant/message,tool/result',
+	'only the message events are surface appends; the skeleton and the closers are not');
+eq(JSON.stringify(seedA[0].data), '{"turn":1}', 'the seed opens turn 1');
+eq(JSON.stringify(seedA[1].data), '{"turn":1,"step":1}', 'and step 1');
+eq(JSON.stringify(seedA[6].data), '{"inherited":true}', 'the inherited cut is marked, like the upstream seed');
+eq(JSON.stringify(seedA[8].data), '{"turn":1,"reason":{"kind":"forked"}}',
+	'the seed closes that turn as a fork cut, so turnBoundary.lastTurn is 1 and the child starts at turn 2');
+eq(seedA[4].type, 'tool/call', 'the assistant message is followed by the tool/call its result needs');
+eq(seedA[4].data.arguments, '{}', 'arguments are copied verbatim: the validator compares them by identity');
+eq(seedA[3].data.stream.length, 0, 'the provider stream chunks are not copied; the validator only needs the array');
+eq(Object.keys(seedA[2].data).includes('content'), true, 'a user message is its own payload, not wrapped in {message}');
+eq(seedA[3].data.message.id, 'm2', 'the derived message keeps its durable id');
 
 // The run_code shape: the nested call never reaches the surface, so the entry
 // that gets dropped is the OUTER run_code message.
@@ -459,8 +475,9 @@ const viaScript = [
 	ev('assistant/message', { turn: 1, step: 1, stream: [], message: assistantMsg('m2', [call('c1', 'run_code')]) }, 1)
 ];
 const seedB = forkSurface.surfaceSeed(fakeParent(viaScript));
-eq(seedB.length, 1, 'a fork called from inside run_code drops the outer run_code message, not a nested one');
-eq(seedB[0].type, 'user/message', 'what is left is the user turn before it');
+eq(types(seedB), 'turn/start,step/start,user/message,session/end-seed,step/end,turn/end',
+	'a seed with nothing but a user turn is still a complete log');
+eq(seedB[2].type, 'user/message', 'a fork called from inside run_code drops the outer run_code message, not a nested one');
 
 // A balanced surface is copied whole; parallel calls count one each.
 const parallel = [
@@ -469,9 +486,13 @@ const parallel = [
 	ev('tool/result', { turn: 1, step: 1, message: resultMsg('m3', 'c1') }, 2),
 	ev('tool/result', { turn: 1, step: 1, message: resultMsg('m4', 'c2') }, 3)
 ];
-eq(forkSurface.surfaceSeed(fakeParent(parallel)).length, 4, 'a balanced surface is copied whole, including parallel calls');
+const seedParallel = forkSurface.surfaceSeed(fakeParent(parallel));
+eq(seedParallel.filter((e) => e.type === 'tool/call').length, 2, 'two parallel calls advertise two tool/call records');
+eq(types(seedParallel), 'turn/start,step/start,user/message,assistant/message,tool/call,tool/call,tool/result,tool/result,session/end-seed,step/end,turn/end',
+	'a balanced surface is copied whole, including parallel calls');
 const halfParallel = parallel.slice(0, 3);
-eq(forkSurface.surfaceSeed(fakeParent(halfParallel)).length, 1, 'half of a parallel pair drops the message and the result it already had');
+eq(forkSurface.surfaceSeed(fakeParent(halfParallel)).filter((e) => e.type !== 'user/message').length, 5,
+	'half of a parallel pair drops the message and the result it already had, leaving the user turn and the skeleton');
 eq(forkSurface.surfaceSeed(fakeParent([])).length, 0, 'an empty surface seeds nothing, so the child starts fresh');
 
 eq(captured.projections.has('mode'), true, 'the merged plugin registers the mode projection');
@@ -802,6 +823,44 @@ forkSession.header = { id: 's-fork', parentSession: 's1' };
 eq(planSection.text({ agent: makeAgent(forkSession) }), MODE_RULES, 'a fork is NOT a subagent: parentSession alone must not swallow the rules');
 const childStep = await markerStep(childAgent, [{ role: 'user', source: { kind: 'user' } }]);
 same(markerIn(childStep), [], 'a subagent step carries no <当前模式> marker');
+
+// --- the role brief (2026-11-30): one notice, before the task ----------------
+const taskMessage = { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '去数一下目录' }] };
+const briefStep = await preStep({ agent: childAgent, signal: { aborted: false } },
+	async () => ({ kind: 'enter', messages: [taskMessage] }));
+const briefMessages = Array.isArray(briefStep?.messages) ? briefStep.messages : [];
+eq(briefMessages.length, 2, 'the brief is added to the step, not instead of it');
+eq(briefMessages[0]?.source?.form, 'notice', 'the brief comes FIRST, ahead of the task it explains');
+eq(briefMessages[0]?.source?.form, 'notice', 'and it wears the SAME form the mode marker does, so the renderer shows a notice row, not a user bubble');
+eq(briefMessages[0]?.source?.kind, 'dsh-cursor-modes', 'it is stamped with the plugin source kind, like the mode marker');
+eq(briefMessages[0]?.source?.summary, '子代理角色简报', 'the one line the conversation can show for it');
+eq(briefMessages[1], taskMessage, 'the task stays last and untouched');
+eq(briefMessages[0]?.content?.[0]?.text.includes('上面这些是主代理之前的对话记录'), true,
+	'a seeded child is told the history above it is inherited background');
+eq(briefMessages[0]?.content?.[0]?.text.includes('只服从主代理'), true, 'and that the main agent is now its only source of orders');
+eq(briefMessages[0]?.content?.[0]?.text.includes('不要出计划'), true, 'the mode rules it inherited do not apply to it any more');
+
+// Once logged, the brief never repeats: the log itself is the dedupe.
+childSession.append('user/message', briefMessages[0]);
+const afterBrief = await preStep({ agent: childAgent, signal: { aborted: false } },
+	async () => ({ kind: 'enter', messages: [taskMessage] }));
+eq(Array.isArray(afterBrief?.messages) ? afterBrief.messages.length : 0, 1, 'a second step carries no second brief');
+
+// A child that inherited nothing gets the shorter wording, not a lie about history.
+const freshChildSession = makeSession(captured, 's-fresh-child');
+freshChildSession.header = { id: 's-fresh-child', createdAt: 0, origin: 'subagent', delegationDepth: 1 };
+const freshStep = await preStep({ agent: makeAgent(freshChildSession), signal: { aborted: false } },
+	async () => ({ kind: 'enter', messages: [] }));
+const freshText = freshStep?.messages?.[0]?.content?.[0]?.text ?? '';
+eq(freshText.includes('上面这些是主代理之前的对话记录'), false, 'an unseeded child is not told about history it does not have');
+eq(freshText.includes('只服从主代理'), true, 'but it still learns what it is');
+
+// The main agent never gets one, however its step is shaped.
+const mainBriefStep = await preStep({ agent }, async () => ({ kind: 'enter', messages: [taskMessage] }));
+eq((mainBriefStep?.messages ?? []).some((message) => message?.source?.summary === '子代理角色简报'), false,
+	'the brief is for subagents only: the main agent path is untouched');
+eq((mainBriefStep?.messages ?? []).some((message) => /你现在是一个子代理/.test(message?.content?.[0]?.text ?? '')), false,
+	'and no main-agent step ever carries the brief wording');
 childSession.append(MODE_EVENT, { mode: 'plan' });
 same(await preExecuteHandler({ agent: childAgent, name: 'write', arguments: { file_path: 'C:\\tmp\\x.txt' } }, next),
 	{ kind: 'allow' }, 'the plan write gate does not judge a subagent call');
