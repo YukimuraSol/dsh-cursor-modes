@@ -268,26 +268,21 @@ eq(failedBuild.body, { ok: false, code: 'steer-failed', message: 'inbox is close
 		writeFileSync(planFile, '---\nname: demo\nisProject: false\n---\n\n# Demo\n', 'utf8');
 		const fresh = await read('path=' + encodeURIComponent(planFile));
 		eq(fresh.status, 200, 'a plan file under plans/ answers 200');
-		eq(fresh.body, { ok: true, value: { exists: true, dispatched: false, todos: [] } },
+		eq(fresh.body, { ok: true, value: { exists: true, dispatched: false } },
 			'a plan written before the stamp existed is NOT dispatched: the buttons stay');
 		planfile.markPlanDispatched(planFile, 'multi', '2026-10-24T00:00:00.000Z');
 		eq((await read('path=' + encodeURIComponent(planFile))).body,
-			{ ok: true, value: { exists: true, dispatched: true, choice: 'multi', at: '2026-10-24T00:00:00.000Z', todos: [] } },
+			{ ok: true, value: { exists: true, dispatched: true, choice: 'multi', at: '2026-10-24T00:00:00.000Z' } },
 			'the stamp survives a reload, which is why it lives in the file');
-		// The checklist rides the same answer, straight from the frontmatter: the FILE is the
-		// single source of truth for the card, so editing it is enough (no second plan file).
-		const todoFile = join(home, 'plans', 'checklist_cd34ef56.plan.md');
-		const todoText = (first, second) => '---\nname: demo\ntodos:\n  - id: a\n    content: first\n    status: ' + first
-			+ (second === undefined ? '' : '\n  - id: b\n    content: second\n    status: ' + second)
-			+ '\nisProject: false\n---\n\n# Demo\n';
-		writeFileSync(todoFile, todoText('pending'), 'utf8');
-		eq((await read('path=' + encodeURIComponent(todoFile))).body.value.todos,
-			[{ id: 'a', content: 'first', status: 'pending' }],
-			'the frontmatter checklist comes back with the stamp');
-		writeFileSync(todoFile, todoText('completed', 'in_progress'), 'utf8');
-		eq((await read('path=' + encodeURIComponent(todoFile))).body.value.todos,
-			[{ id: 'a', content: 'first', status: 'completed' }, { id: 'b', content: 'second', status: 'in_progress' }],
-			'editing the frontmatter is what changes the card: the file is the one source of truth');
+		// 2026-11-23: the checklist is no longer frontmatter, so a plan file that still
+		// carries a legacy `todos` key answers WITHOUT one — the card reads the body.
+		const legacyFile = join(home, 'plans', 'checklist_cd34ef56.plan.md');
+		writeFileSync(legacyFile,
+			'---\nname: demo\ntodos:\n  - id: a\n    content: first\n    status: pending\nisProject: false\n---\n\n# Demo\n',
+			'utf8');
+		const legacyBody = (await read('path=' + encodeURIComponent(legacyFile))).body;
+		eq(legacyBody.value.todos, undefined, 'a legacy frontmatter checklist is NOT returned any more');
+		eq(legacyBody.value, { exists: true, dispatched: false }, 'the read answers the stamp alone: exists + dispatched');
 		const missing = await read('path=' + encodeURIComponent(join(home, 'plans', 'gone_00000000.plan.md')));
 		eq(missing.body, { ok: true, value: { exists: false, dispatched: false } },
 			'a vanished plan file is not an error: the card keeps its buttons');
@@ -509,14 +504,35 @@ ok(sw.isBuildClick(build.buildMessage('multi')) === true, 'the message the host 
 ok(sw.isBuildClick(build.buildMessage('default')) === true, 'both build messages are recognised');
 eq(build.buildMessage('multi').source.summary, 'The user clicked Build in Multi.', 'the summary is bare — only the body quotes the label');
 const instruction = 'Implement the plan as specified. The plan file is in your context history; the plan body is NOT. Read it before you start, do NOT edit the plan file itself, and do NOT create a new plan — the plan file stays for reference.';
-const handoff = ' When you delegate, give each worker the plan file path, the part it owns, and its own slice of the checklist as the subagent `todos` argument — and have it read the plan file itself; never paste the plan body into a worker prompt. Keep the checklist in the workers\' hands: do not write your own todo list in this conversation — the main thread assigns work and reports back.';
+const handoff = ' When you delegate, give each worker the plan file path, the part it owns, and its own slice of the checklist written into the prompt — and have it read the plan file itself; never paste the plan body into a worker prompt. Start every worker prompt with this order: before you touch anything, write those items as your own todo list, then work through it in order and keep it current. Keep the checklist in the workers\' hands: do not write your own todo list in this conversation — the main thread assigns work and reports back.';
+// 2026-11-30: the reuse sentence is gone. Multi ends on the handoff.
 eq(build.buildText('multi'), 'The user clicked "Build in Multi". ' + instruction + handoff, 'the multi message, verbatim');
-eq(build.buildText('default'), 'The user clicked "Build in Default". ' + instruction, 'the default message, verbatim, without the handoff');
+const defaultTail = ' Start by turning the plan\'s execution-checklist section into your own todo list (`todo_write`), then execute it.';
+eq(build.buildText('default'), 'The user clicked "Build in Default". ' + instruction + defaultTail, 'the default message, verbatim, with the checklist sentence and no handoff');
 eq(build.buildText('default').includes(handoff), false, 'only Build in Multi carries the delegation handoff');
-ok(build.buildText('multi').includes('its own slice of the checklist as the subagent `todos` argument'), 'multi hands each worker its checklist slice through the todos argument');
+ok(build.buildText('multi').includes('its own slice of the checklist written into the prompt'), 'multi hands each worker its checklist slice in the prompt, not through a tool argument');
+ok(build.buildText('multi').includes('write those items as your own todo list'), 'multi orders the worker to build its own todo list first');
+ok(build.buildText('multi').includes('keep it current'), 'and to keep that list current while it works');
+eq(build.buildText('multi').includes('as the subagent `todos` argument'), false, 'the deleted todos argument is gone from the tail');
 ok(build.buildText('multi').includes('do not write your own todo list in this conversation'), 'multi keeps the checklist in the workers\' hands');
-eq(build.buildText('default').includes('todo list'), false, 'default never mentions a todo list');
+ok(build.buildText('default').includes('execution-checklist section into your own todo list'), 'default asks for its OWN todo list, from the body section');
+ok(build.buildText('default').includes('do not write your own todo list') === false, 'default never tells the agent to keep its list elsewhere');
 ok(build.buildText('multi').includes('do NOT edit the plan file itself'), 'the build instruction still forbids editing the plan file');
+const handoffBoard = ' When you delegate, give each worker the plan file path and the part it owns, and have it read the plan file itself; never paste the plan body into a worker prompt. Put the checklist on the shared task board with `team_task_create`, and tell each worker to claim its item there and keep the board updated — do not write your own todo list in this conversation.';
+eq(build.buildText('multi', true), 'The user clicked "Build in Multi". ' + instruction + handoffBoard, 'the multi message on a host WITH the shared task board, verbatim');
+eq(build.buildText('multi', true).includes('as the subagent `todos` argument'), false, 'the board variant drops the todos-argument half-sentence');
+eq(build.buildText('multi', true).includes('do not write your own todo list in this conversation'), true, 'both variants keep the main thread out of the todo list');
+eq(build.buildText('default', true), build.buildText('default'), 'the board never changes Build in Default');
+ok(build.buildText('multi', true).length < build.buildText('multi').length, 'the board variant is the shorter of the two');
+// The two variants differ ONLY in their middle half-sentence (2026-11-30: the
+// shared reuse tail that used to close both is gone).
+eq(Buffer.byteLength(build.buildText('multi'), 'utf8'), 791, 'the no-board Multi message is 791 bytes');
+eq(Buffer.byteLength(build.buildText('multi', true), 'utf8'), 621, 'the board Multi message is 621 bytes');
+ok(build.buildText('multi').startsWith('The user clicked "Build in Multi". ' + instruction), 'both variants share the verbatim opening');
+ok(build.buildText('multi').endsWith('the main thread assigns work and reports back.'), 'the no-board variant ends on the handoff itself');
+ok(build.buildText('multi', true).endsWith('do not write your own todo list in this conversation.'), 'the board variant ends on its own handoff');
+eq(build.buildText('multi').includes('rewrite only its description'), false, 'the retired reuse note is gone from both Multi variants');
+eq(build.buildText('default').includes('rewrite only its description'), false, 'Build in Default never carried it');
 
 // ===========================================================================
 // 6. The settings seam: namespace, prefix, describe/mutate/status

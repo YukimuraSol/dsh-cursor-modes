@@ -26,7 +26,7 @@
 // Prints "self-check-policy: N passed, M failed" and exits 1 on any failure.
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -69,18 +69,19 @@ const PROMPT_EXPORTS = [
 	'UI_BLOCK_SENTENCE_WITHOUT_TOOL',
 	'MODE_RULES',
 	'CREATE_PLAN_DESCRIPTION',
-	'policyText',
-	'renderChecklist'
+	'policyText'
 ];
 for (const name of PROMPT_EXPORTS) ok(Object.hasOwn(prompts, name), 'prompts.js exports ' + name);
 for (const name of PROMPT_EXPORTS.slice(0, 4)) eq(typeof prompts[name], 'string', name + ' is a string');
 // Exactly these five, and no second plan prompt: a CONTINUE_PROMPT reappearing
 // here is precisely the regression this change fixes (two sets = two cache
 // misses per entry), so a sixth name has to be a deliberate, argued change.
-eq(Object.keys(prompts).sort().join(','), PROMPT_EXPORTS.slice().sort().join(','), 'prompts.js exports exactly these six names');
+eq(Object.keys(prompts).sort().join(','), PROMPT_EXPORTS.slice().sort().join(','), 'prompts.js exports exactly these five names');
 ok(!Object.hasOwn(prompts, 'CONTINUE_PROMPT'), 'the continuation set is gone: plan mode renders one section for its whole life');
 eq(typeof prompts.policyText, 'function', 'policyText is still a function');
-eq(typeof prompts.renderChecklist, 'function', 'and renderChecklist is the other one: the single renderer for the one-shot checklist notice');
+// 2026-11-29: renderChecklist went with the todos handover it served. Keeping it
+// would be a second way to say "here is your checklist" that nothing calls.
+eq(Object.hasOwn(prompts, 'renderChecklist'), false, 'renderChecklist is gone: the todos handover it served was deleted');
 // A default export would be a second way to reach the same text, and nobody
 // would keep the two in sync.
 ok(!Object.hasOwn(prompts, 'default'), 'prompts.js carries no default export');
@@ -195,7 +196,7 @@ ok(ENTRY_FREE.includes('Everything else stays read-only.'), 'the swapped section
 // would read that list as extra plan entries.
 const PLAN_SECTION = E.slice(E.indexOf('## 当模式为 plan 时'), E.indexOf('## 当模式为 multitask 时'));
 eq((PLAN_SECTION.match(/^\d+\. /gm) ?? []).length, 11, 'the entry set has its eleven numbered items');
-eq((E.match(/^\d+\. /gm) ?? []).length, 14, 'and the multitask section contributes exactly its three (11 + 3)');
+eq((E.match(/^\d+\. /gm) ?? []).length, 15, 'and the multitask section contributes exactly its four (11 + 4)');
 for (let n = 1; n <= 11; n++) ok(E.includes('\n' + n + '. '), 'entry item ' + n + ' is present');
 ok(E.includes('calling the create_plan tool'), 'entry names create_plan as how a plan is presented');
 ok(E.includes('ask_user_question tool'), 'entry routes every question through ask_user_question');
@@ -293,13 +294,14 @@ ok(
 	D.includes("The document's shape is fixed by the plan-mode instructions"),
 	'description hands the shape to the plan-mode instructions instead of restating it'
 );
-ok(D.includes(tick('todos')), 'description names the todos argument');
-ok(D.includes('the card renders it below the body'), 'description says the CARD renders the checklist, not the model');
-ok(D.includes('执行清单'), 'description names the heading the card prints');
-ok(D.includes('one sentence per item'), 'description caps a checklist item at one sentence');
-ok(D.includes('unique id'), 'description requires a unique checklist id');
-ok(D.includes('always "pending"'), 'description pins a todo status to pending while the plan is written');
-ok(D.includes('a plan that has not run'), 'description says why that status is pending');
+ok(!D.includes(tick('todos')), 'the description no longer names a todos argument at all (2026-11-23)');
+ok(D.includes('The execution checklist is a section of the plan BODY, not a field of this call'),
+	'description points the checklist at the body, never at a parameter');
+ok(D.includes('write it into the markdown as its own section'), 'description says the checklist is markdown in the body');
+ok(D.includes('one line per item'), 'description caps an item at one line');
+ok(D.includes('The file is the single source of truth'), 'description names the file as the one source');
+ok(D.includes('a later edit, the card, and the Build click all read the body'),
+	'description says the edit, the card and the Build click all read the body');
 ok(!D.includes('create_ui_block'), 'the description never names the ui-block tool');
 ok(!D.includes(prompts.UI_BLOCK_SENTENCE), 'the description never carries the write exemption');
 ok(!D.includes('implementation details'), 'the description no longer closes on an implementation-detail focus line');
@@ -332,9 +334,9 @@ eq(count(E, OVERVIEW_HEADING), 1, 'the sketch names the design heading exactly o
 eq(count(E, DETAIL_HEADING), 1, 'the sketch names the detail heading exactly once, verbatim');
 // What replaced the two-section ceiling: a rough shape, plus permission to add
 // one more section when the change needs it. A fixed form is what got ignored.
-ok(DOC.includes('That is usually all a plan needs'), 'the sketch names the usual minimum');
+ok(DOC.includes('that is usually all a plan needs'), 'the sketch names the usual minimum');
 ok(DOC.includes('an extra section is fine'), 'one extra section is allowed when the change needs it');
-ok(DOC.includes('keep that extra section short'), 'while capping that extra section, and only it');
+ok(DOC.includes('but should stay short'), 'while capping that extra section, and only it');
 ok(!DOC.includes('exactly two sections'), 'the two-section ceiling is gone');
 ok(!DOC.includes('no other ' + tick('##')), 'the no-other-heading ban is gone');
 ok(!DOC.includes('no sub-headings'), 'the no-sub-heading ban is gone');
@@ -360,21 +362,27 @@ ok(
 	'the design section keeps the one voice rule: plain, not colloquial'
 );
 // The detail section: one anchor per line, each with its own check.
-ok(DOC.includes('the anchors, one line each'), 'the detail section is one anchor per line');
+ok(DOC.includes('The anchors, one line each'), 'the detail section is one anchor per line');
 ok(!DOC.includes('at most eight'), 'the eight-line cap is gone');
 ok(DOC.includes(tick('file:line')), 'an anchor starts with file:line');
 ok(DOC.includes('what it is now → what it becomes'), 'an anchor names the change it makes');
 ok(DOC.includes('how to verify'), 'an anchor says how it is verified');
+// 2026-11-30: the detail section is written for the executor, so precision wins
+// over brevity there -- and it is explicitly NOT where the design goes.
+ok(DOC.includes('written for the executor, not for the reader'), 'the detail section says who it is for');
+ok(DOC.includes('aim for precision, not brevity'), 'and that precision beats brevity there');
+ok(DOC.includes('as long as the change requires'), 'so it may be as long as the change needs');
+ok(DOC.includes('It is not a place to put the design instead'), 'the design stays in 方案设计, not here');
+ok(DOC.includes('a thin 方案设计 that has offloaded its substance here is a failed plan'),
+	'and offloading the design into it is named as a failure');
 ok(!DOC.includes('never paste code'), 'the detail-section code-paste ban is gone');
 // The checklist is DATA, and the card prints its heading.
 ok(
-	DOC.includes('The checklist is the ' + tick('todos') + ' argument'),
-	'the checklist is the todos argument, never body text'
+	DOC.includes('The execution checklist is part of the document: its own section in the body, one line per item'),
+	'the checklist is a section of the plan document, never a tool argument'
 );
-ok(DOC.includes('the card renders as 执行清单'), 'the card prints the checklist heading, the body never does');
-ok(DOC.includes('one sentence per item'), 'each checklist item is one sentence');
-ok(DOC.includes('unique id'), 'each checklist item carries a unique id');
-ok(DOC.includes('status ' + tick('pending')), 'the snapshot status is pending while the plan is a plan');
+ok(DOC.includes('not a separate argument to the tool'), 'and the shape sentence says so outright');
+ok(!DOC.includes('the card renders as 执行清单'), 'the card no longer prints the checklist: the body carries it');
 ok(!E.includes(CHECKLIST_HEADING), 'the prompt never asks for an execution checklist inside the body');
 // Revision stays a file edit, not a second plan.
 ok(DOC.includes('To change the plan later, read and edit the file itself'), 'the sketch sends a revision to the file in place');
@@ -473,140 +481,99 @@ eq(multiPrompt.MULTI_ID, 'multi', 'MULTI_ID is the persisted mode id; renaming i
 eq(build.BUILD_TARGETS.multi, multiPrompt.MULTI_ID, 'the Build button and the mode id agree on "multi"');
 
 ok(BASE.startsWith(OPENING), 'the multitask section opens with the heading that names its mode');
-ok(TEAM.startsWith(OPENING), 'the team variant opens with the same heading: splicing must not disturb it');
-eq(count(TEAM, OPENING), 1, 'the team variant announces the mode once, not twice');
 ok(BASE.length > 0, 'the multitask section is found in the constant, not empty');
-ok(TEAM.length > BASE.length, 'the team variant ADDS text; a shorter one means a tail overwrote something');
-ok(TEAM.length - BASE.length > 400, 'the three tails are all there, not just one');
 ok(BASE.includes('NEVER await or sleep'), 'the section forbids waiting on a running worker');
-// 2026-11-16: the section is "delegate everything" now. These six sentences are
-// its spine, and each one is what the rewrite must keep: no self-work, two
-// exceptions and no third, end the turn, acceptance written into the dispatch,
+// 2026-11-16: the section is "delegate everything" now. These five sentences are
+// its spine, and each one is what the rewrite must keep: no self-work, one
+// exception and no second, end the turn, acceptance written into the dispatch,
 // and no self-review.
 ok(BASE.includes('这个模式下你不自己动手'), 'the section forbids doing the work in the foreground');
-ok(BASE.includes('例外只有两条，没有第三条'), 'the two exceptions are closed: no third way to work in the foreground');
+ok(BASE.includes('不需要工具的、或者记忆库里已有答案的一句话问题，直接答'), 'the one exception is closed: no second way to work in the foreground');
 ok(BASE.includes('派完就停'), 'the section ends the turn after dispatching');
 ok(BASE.includes('验收条件写在派单里'), 'acceptance criteria are written into the dispatch, not after it');
+// --- 2026-11-29: the checklist travels in the prompt, not in a tool argument ---
+// This paragraph is the ONLY place the model is told how a checklist reaches a
+// worker now that lib/subagent-todos.js is gone. It sits right after the
+// acceptance-criteria paragraph on purpose: dispatch-time paperwork, one place.
+const TODO_PARA = '**每个 worker 开工前先有自己的 todo 清单。**';
+ok(BASE.includes(TODO_PARA), 'the worker-todo paragraph is in the multitask section');
+ok(BASE.includes('要求它先把这几条建成自己的 todo，再动手，做完一条勾一条'), 'it orders the worker to build its own list first and tick it off');
+ok(BASE.includes('`subagent_fork` 没有 todo 参数'), 'and says outright that subagent_fork has no todo parameter - there is no other channel');
+ok(BASE.indexOf(TODO_PARA) > BASE.indexOf('验收条件写在派单里') && BASE.indexOf(TODO_PARA) < BASE.indexOf('你不复核'),
+	'it sits between the acceptance-criteria paragraph and the no-self-review one');
 ok(BASE.includes('你不复核'), 'the coordinator does not re-check the worker by hand');
 ok(!BASE.includes('零次或一次调用'), 'the old "zero or one call" escape hatch is gone');
-ok(!BASE.includes('EXITED your previous mode'), 'the section must not announce an exit it cannot verify');
-ok(!BASE.includes('even if asked'), 'asking may quote the instructions');
-ok(!BASE.includes('requires ANY tool calls'), 'the composer2 delegate line is a different variant');
-ok(!BASE.includes('YOU MUST DELEGATE TO AN ASYNCHRONOUS SUBAGENT'), 'the composer2 absolute rule is absent');
-ok(!BASE.includes('end your response IMMEDIATELY'), 'the composer2 end-immediately rule is absent');
 ok(!BASE.includes('[section:'), 'extractor section tags never reach the prompt');
-ok(!BASE.includes('Ignore any "persistence" instructions'), 'the persistence sentence is not rendered');
-ok(!BASE.includes('check it before you rely'), 'the section does not invite re-checking delegated work');
 ok(/\S$/.test(BASE), 'the section does not end mid-sentence');
 
-// --- the three anchors the tails splice onto --------------------------------
-// The first anchor contains a backtick, built here so this file carries none.
-const ANCHOR_SET_TO = 'set to ' + tick('true') + '.';
-const ANCHOR_NOTIFY = 'you will be notified when the subagent completes.';
-const ANCHOR_CEILING = 'not about maximizing the number of parallel agents.';
-eq(count(BASE, ANCHOR_SET_TO), 1, 'the "set to true" anchor appears exactly once');
-eq(count(BASE, ANCHOR_NOTIFY), 1, 'the "notified when the subagent completes" anchor appears exactly once');
-eq(count(BASE, ANCHOR_CEILING), 1, 'the "not about maximizing" anchor appears exactly once');
-// .replace(anchor, ...) only touches the FIRST hit, so a duplicated anchor would
-// silently leave the extra copy without its tail.
-for (const anchor of [ANCHOR_SET_TO, ANCHOR_NOTIFY, ANCHOR_CEILING]) {
-	eq(count(TEAM, anchor), 1, 'the team variant still carries this anchor once: ' + short(anchor));
+// --- v5/v6: what the memory paragraph is for, and what left the section ------
+// 2026-11-30: the three team paragraphs and the naming rule that rode on them are
+// gone. This mode hands work to `subagent_fork`, which already carries the
+// conversation, so "look at the roster first" no longer describes how it works.
+ok(BASE.includes('每个子代理只记得自己那一摊，整张项目图只在你这里，而你的上下文会被压缩。'),
+	'the memory paragraph argues from the context only this agent holds');
+ok(!BASE.includes('子代理用完就散'), 'the retired "disbanded after use" sentence is gone');
+for (const retired of ['**先看队伍，再派活。**', '**复用看的是活的性质，不是任务的相似度。**',
+	'**队伍里的人各有各的用法。**', '**子代理的上下文是它自己的。**', '起名也按性质来']) {
+	ok(!BASE.includes(retired), 'the retired reuse paragraph is gone: ' + retired);
 }
-const at = (text, anchor) => text.indexOf(anchor);
-ok(at(BASE, ANCHOR_SET_TO) < at(BASE, ANCHOR_NOTIFY), 'the anchors keep their order: delegate, then notify');
-ok(at(BASE, ANCHOR_NOTIFY) < at(BASE, ANCHOR_CEILING), 'the anchors keep their order: notify, then ceiling');
-ok(at(TEAM, ANCHOR_SET_TO) < at(TEAM, ANCHOR_NOTIFY), 'the team variant keeps the delegate/notify order');
-ok(at(TEAM, ANCHOR_NOTIFY) < at(TEAM, ANCHOR_CEILING), 'the team variant keeps the notify/ceiling order');
+// The three paragraphs that replaced them, and what each one has to say.
+ok(BASE.includes('**派活用 ' + tick('subagent_fork') + '。**'), 'the fork paragraph names subagent_fork as the dispatch');
+ok(BASE.includes('子代理继承你到目前为止的上下文'), 'it says what the fork buys: the context is already there');
+ok(BASE.includes('只有在需要一份完全不受这段对话影响的活时才用它'), 'and when the spawn tool is the right one');
+ok(BASE.includes('**不要刻意追求并行。**'), 'the parallelism paragraph keeps its opening');
+ok(BASE.includes('该模式的核心是把前台的连贯任务先放到后台'), 'it says the point is moving the work backstage');
+ok(BASE.includes('用subagent_fork把自己复制为一个 worker'), 'it names the fork as the way to do that');
+ok(BASE.includes('并行不是目标，把整段活挪出前台才是。'), 'and closes on the goal, not on parallelism');
+ok(BASE.includes('**派之前看一眼现在有谁在跑**'), 'the roster sentence survives as a before-you-dispatch step');
 
-// --- the base constant must stay clean of team wording ----------------------
-for (const keyword of ['team_task_create', 'spawn_teammate', 'not a waiting room', 'not over-decomposition', 'teammate']) {
-	ok(!BASE.includes(keyword), 'the base section stays free of team wording: ' + keyword);
-}
-
-// --- the variant carries each team tail exactly once ------------------------
-for (const keyword of ['team_task_create', 'spawn_teammate', 'not a waiting room', 'not over-decomposition']) {
-	eq(count(TEAM, keyword), 1, 'the team variant names it exactly once: ' + keyword);
-}
-ok(TEAM.includes(tick('wait_agent')), 'the team variant names the tool it forbids parking in');
-// Reconstruction: strip the three inserted tails and the base must come back
-// byte for byte. This is what proves the variant is DERIVED, not a second copy
-// someone will forget to update.
-const SEG_1 = BASE.slice(at(BASE, ANCHOR_SET_TO) + ANCHOR_SET_TO.length, at(BASE, ANCHOR_NOTIFY));
-const SEG_2 = BASE.slice(at(BASE, ANCHOR_NOTIFY) + ANCHOR_NOTIFY.length, at(BASE, ANCHOR_CEILING));
-const TAIL_1 = TEAM.slice(at(TEAM, ANCHOR_SET_TO) + ANCHOR_SET_TO.length, TEAM.indexOf(SEG_1));
-const TAIL_2 = TEAM.slice(at(TEAM, ANCHOR_NOTIFY) + ANCHOR_NOTIFY.length, TEAM.indexOf(SEG_2));
-// Everything after the last anchor in the base is what must survive untouched
-// after the third tail, so the tail is measured up to that point.
-const BASE_REST = BASE.slice(at(BASE, ANCHOR_CEILING) + ANCHOR_CEILING.length);
-const TAIL_3 = TEAM.slice(at(TEAM, ANCHOR_CEILING) + ANCHOR_CEILING.length, TEAM.indexOf(BASE_REST));
-ok(BASE_REST.length > 300, 'the base really has text after the last anchor, so tail 3 is not the whole ending');
-ok(TEAM.includes(SEG_1), 'the base text between the first two anchors survives unedited in the variant');
-ok(TEAM.includes(SEG_2), 'the base text between the last two anchors survives unedited in the variant');
-ok(TAIL_1.includes('team_task_create') && TAIL_1.includes('spawn_teammate'), 'tail 1 arrives right after the "set to true" anchor');
-ok(TAIL_2.includes('not a waiting room'), 'tail 2 arrives right after the notify anchor');
-ok(TEAM.endsWith(BASE_REST), 'the base resumes byte for byte after tail 3: the splice did not truncate the guidelines');
-ok(TAIL_3.includes('not over-decomposition'), 'tail 3 is the ceiling carve-out');
-ok(TAIL_3.startsWith(' '), 'each tail begins with a space, so it renders as one more sentence');
-ok(TAIL_1.startsWith(' '), 'tail 1 begins with a space too');
-ok(TAIL_2.startsWith(' '), 'tail 2 begins with a space too');
-ok(TAIL_3.length < 200, 'tail 3 stays one sentence, not a paragraph');
-eq(
-	TEAM.split(TAIL_1).join('').split(TAIL_2).join('').split(TAIL_3).join(''),
-	BASE,
-	'stripping the three tails reconstructs the multitask section byte for byte'
-);
-// The reconstruction only proves the tails were SPLICED; it says nothing about
-// what they say. Pin each one verbatim, or a reworded tail still reconstructs
-// and the model silently gets new instructions.
-const TEAM_TAIL_1 = ' When the user explicitly asks for Agent Teams, that same coordinator role also covers'
-	+ ' named teammates and the shared task board: plan the work on ' + tick('team_task_create')
-	+ ', start the teammates with ' + tick('spawn_teammate') + ', then hand the foreground back.';
-const TEAM_TAIL_2 = ' This holds for teammates too: once the work is dispatched, end your response'
-	+ ' — do not sit in ' + tick('wait_agent') + ' while they run. ' + tick('wait_agent')
-	+ ' is for one status recheck, not a waiting room; end the turn after it.'
-	+ ' Ending the turn is not the same as giving the final answer: you are woken when teammates'
-	+ ' report, and only then do you synthesize.';
-const TEAM_TAIL_3 = ' The same ceiling applies to sibling subagent calls;'
-	+ ' teammates the user explicitly asked for are not over-decomposition.';
-eq(TAIL_1, TEAM_TAIL_1, 'team tail 1 is verbatim: it names both team tools and hands the foreground back');
-eq(TAIL_2, TEAM_TAIL_2, 'team tail 2 is verbatim: wait_agent is one recheck, never a waiting room');
-eq(TAIL_3, TEAM_TAIL_3, 'team tail 3 is verbatim: asked-for teammates are not over-decomposition');
-eq(
-	TEAM_TAIL_1.length + TEAM_TAIL_2.length + TEAM_TAIL_3.length,
-	TEAM.length - BASE.length,
-	'the variant is the base plus exactly these three tails and nothing else'
-);
-ok(TEAM.startsWith(BASE.slice(0, at(BASE, ANCHOR_SET_TO) + ANCHOR_SET_TO.length)), 'the variant shares the base prefix up to tail 1');
-ok(TEAM.indexOf(TAIL_3) > TEAM.indexOf(TAIL_1), 'the tails appear in the order they are spliced');
-
-// --- the merged constant grows the same variant ------------------------------
-// MODE_RULES carries the multitask rules too, so a deployment that mounts
-// spawn_teammate needs the same three sentences inside it. The splice must run
-// through multi-prompt's own reducer — a re-typed anchor in a second place is how
-// the two definitions drift, and a missing splice is how a team deployment loses
-// the rules without anyone noticing.
-// RULES is the const section 5 opened with: the same constant, not a second read.
-eq(typeof multiPrompt.withTeamTails, 'function', 'multi-prompt exports its splice, so callers reuse it instead of copying the anchors');
-eq(multiPrompt.withTeamTails(BASE), TEAM, 'the exported splice is exactly the one that produces the team variant');
+// --- the Agent Teams sentence is SPLICED per host, not baked in (v6) --------
+// The constant carries no board sentence at all, so a host without
+// `team_task_create` never reads a claim about a board; multi-prompt splices
+// one sentence behind the roster paragraph when the host mounts the tool.
+const ANCHOR_ROSTER = '而不是另起一个。';
+const BOARD_SENTENCE = ' 装了 Agent Teams 的实例还挂着一块共享任务板：把要做的事写成 '
+	+ tick('team_task_create') + ' 条目，派单时告诉子代理去板上认领。';
+eq(count(BASE, BOARD_SENTENCE), 0, 'the constant carries NO board sentence: it is spliced per host');
+eq(count(BASE, '共享任务板'), 0, 'and not even the phrase, in any wording');
+eq(count(TEAM, BOARD_SENTENCE), 1, 'the spliced variant carries it exactly once');
+eq(count(TEAM, '共享任务板'), 1, 'exactly one board sentence in the team variant');
+eq(multiPrompt.withTeamTails(BASE), TEAM, 'the exported splice is the one that produces the team variant');
 const RULES_TEAM = multiPrompt.withTeamTails(RULES);
 ok(RULES_TEAM !== RULES, 'applying it to the merged constant actually changes the text');
-for (const anchor of [ANCHOR_SET_TO, ANCHOR_NOTIFY, ANCHOR_CEILING]) {
-	eq(count(RULES, anchor), 1, 'the merged constant carries the anchor exactly once: ' + anchor);
-	eq(count(RULES_TEAM, anchor), 1, 'and the splice does not duplicate it: ' + anchor);
+eq(Buffer.byteLength(RULES_TEAM, 'utf8') - Buffer.byteLength(RULES, 'utf8'), Buffer.byteLength(BOARD_SENTENCE, 'utf8'), 'the variant is exactly the board sentence longer');
+eq(count(RULES_TEAM, BOARD_SENTENCE), 1, 'the merged team variant carries it exactly once');
+eq(RULES_TEAM.split(BOARD_SENTENCE).join(''), RULES, 'stripping the tail reconstructs MODE_RULES byte for byte');
+const at = (text, anchor) => text.indexOf(anchor);
+ok(at(TEAM, BOARD_SENTENCE) > at(TEAM, ANCHOR_ROSTER), 'it lands right after the roster sentence it belongs to');
+ok(at(TEAM, BOARD_SENTENCE) < at(TEAM, '验收条件写在派单里'), 'and before the next paragraph resumes');
+eq(count(BASE, ANCHOR_ROSTER), 1, 'the splice anchor is a single occurrence in the constant');
+eq(count(TEAM, ANCHOR_ROSTER), 1, 'and the splice did not duplicate it');
+
+// Where the three long English tails used to go, the section now says what the
+// board is for in one Chinese sentence, and nothing else.
+for (const retired of ['not a waiting room', 'not over-decomposition', 'This holds for teammates too',
+	'When the user explicitly asks for Agent Teams']) {
+	eq(count(BASE, retired), 0, 'the retired English team tail is gone: ' + retired);
 }
-for (const tail of [TEAM_TAIL_1, TEAM_TAIL_2, TEAM_TAIL_3]) {
-	eq(count(RULES, tail), 0, 'the plain constant never carries a team tail');
-	eq(count(RULES_TEAM, tail), 1, 'the merged team variant carries each tail exactly once');
-}
-ok(RULES_TEAM.indexOf(TEAM_TAIL_1) > RULES_TEAM.indexOf(ANCHOR_SET_TO), 'the first merged tail lands after its own anchor');
-ok(RULES_TEAM.indexOf(TEAM_TAIL_2) > RULES_TEAM.indexOf(TEAM_TAIL_1), 'then the second');
-ok(RULES_TEAM.indexOf(TEAM_TAIL_3) > RULES_TEAM.indexOf(TEAM_TAIL_2), 'then the third, in the same splice order');
-eq(
-	RULES_TEAM.split(TEAM_TAIL_1).join('').split(TEAM_TAIL_2).join('').split(TEAM_TAIL_3).join(''),
-	RULES,
-	'stripping the three tails from the merged variant reconstructs MODE_RULES byte for byte'
-);
-eq(RULES_TEAM.length - RULES.length, TEAM.length - BASE.length, 'the merged variant grows by exactly the same number of characters');
+ok(!BASE.includes('spawn_teammate'), 'the section never names spawn_teammate');
+// The whole source file, not just the constant: an old tail cannot come back in
+// a comment-free literal either.
+const promptsSource = readFileSync(new URL('./lib/prompts.js', import.meta.url), 'utf8');
+eq(promptsSource.split('spawn_teammate').length - 1, 0, 'prompts.js never names spawn_teammate anywhere');
+
+// --- the byte budget, both variants -------------------------------------------
+// The literal as written in prompts.js (the ui-block placeholder left
+// unexpanded) is what the plan's code block measures: 11,515 bytes without the
+// board sentence; spliced, 11,669. The multitask section is 5,763 / 5,917
+// (2026-11-30: -2,463 of retire-work removed, +1,155 of fork-first text).
+const literal = RULES.replace(prompts.UI_BLOCK_SENTENCE, '${UI_BLOCK_SENTENCE}');
+const literalTeam = RULES_TEAM.replace(prompts.UI_BLOCK_SENTENCE, '${UI_BLOCK_SENTENCE}');
+eq(Buffer.byteLength(literal, 'utf8'), 11515, 'the constant is 11,515 bytes: no board sentence baked in');
+eq(Buffer.byteLength(literalTeam, 'utf8'), 11669, 'the spliced text is 11,669 bytes');
+eq(Buffer.byteLength(BASE + MULTI_END, 'utf8'), 5763, 'the multitask section is 5,763 bytes of the constant');
+eq(Buffer.byteLength(TEAM + MULTI_END, 'utf8'), 5917, 'and 5,917 bytes spliced');
+eq(count(literal, '${UI_BLOCK_SENTENCE}'), 1, 'exactly one substitution point is left in the literal');
 
 // ===========================================================================
 // 6. the quota mechanism is gone from the model-facing text (2026-11-16)
@@ -624,19 +591,29 @@ for (const word of ['request_more_edits', 'tool-call budget', 'budget', 'quota',
 // ===========================================================================
 const HANDOFF =
 	'When you delegate, give each worker the plan file path, the part it owns,'
-	+ ' and its own slice of the checklist as the subagent `todos` argument — and have it read the plan file itself;'
+	+ ' and its own slice of the checklist written into the prompt — and have it read the plan file itself;'
 	+ ' never paste the plan body into a worker prompt.'
+	+ ' Start every worker prompt with this order: before you touch anything, write those items as your own todo list,'
+	+ ' then work through it in order and keep it current.'
 	+ ' Keep the checklist in the workers\' hands: do not write your own todo list in this conversation'
 	+ ' — the main thread assigns work and reports back.';
+// 2026-11-30: the reuse note is GONE. Multi now ends on the handoff sentence,
+// which is where the message should stop: reuse is not this mode's subject any
+// more, the fork hands each worker the conversation itself.
 const OLD_BASE = 'Implement the plan as specified.'
 	+ ' The plan file is in your context history; the plan body is NOT.'
 	+ ' Read it before you start, do NOT edit the plan file itself, and do NOT create a new plan'
 	+ ' — the plan file stays for reference.';
-const OLD_DEFAULT = 'The user clicked "Build in Default". ' + OLD_BASE;
+// 2026-11-23: Default stopped being "the base and nothing else". The checklist
+// it used to receive as a staged `todo/write` is now a section of the plan body,
+// so the click carries ONE extra sentence asking the agent to build its own list.
+const DEFAULT_TAIL = ' Start by turning the plan\'s execution-checklist section into your own todo list (`todo_write`), then execute it.';
+const OLD_DEFAULT = 'The user clicked "Build in Default". ' + OLD_BASE + DEFAULT_TAIL;
 const OLD_MULTI = 'The user clicked "Build in Multi". ' + OLD_BASE;
-// Frozen on lib/build.js before the multi handoff sentence was added: any change
-// to the Default message is a change to what every Default click says.
-const OLD_DEFAULT_SHA256 = '99330228461c0ee002110fbe1fcbc0f2458b49078a5d6f157136a26dcb4a78f4';
+// Frozen on lib/build.js: any change to the Default message is a change to what
+// every Default click says. The digest was re-frozen after the one intended edit
+// (the checklist sentence above); a second edit must show up as a red line here.
+const OLD_DEFAULT_SHA256 = 'f57b7e2aaa42d272b1d5970cda60584d433a022403f47486e7162d33e93c4d0c';
 const OLD_MULTI_SHA256 = '54a4a8a2c498e361f4ca94bf82bb66368d4d6b9f6186416eaaab47b352c85179';
 
 eq(build.BUILD_PATH, '/api/dsh-cursor-modes/build', 'the Build bridge path is the exact route the card posts to');
@@ -653,9 +630,9 @@ eq(Object.keys(build.BUILD_TARGETS).sort().join(','), 'default,multi', 'exactly 
 const defaultText = build.buildText('default');
 const multiText = build.buildText('multi');
 
-eq(defaultText, OLD_DEFAULT, 'Build in Default renders byte-for-byte as before');
-eq(sha256(defaultText), OLD_DEFAULT_SHA256, 'Build in Default\'s sha256 matches the frozen pre-change digest');
-eq(defaultText.length, OLD_DEFAULT.length, 'Build in Default keeps its length');
+eq(defaultText, OLD_DEFAULT, 'Build in Default is the base plus the one checklist sentence, byte-for-byte');
+eq(sha256(defaultText), OLD_DEFAULT_SHA256, 'Build in Default\'s sha256 matches the frozen digest');
+eq(defaultText.length, 372, 'Build in Default has the length that digest implies');
 ok(multiText.includes(HANDOFF), 'Build in Multi carries the handoff sentence in full');
 eq(count(multiText, HANDOFF), 1, 'Build in Multi carries the handoff sentence exactly once');
 ok(!defaultText.includes(HANDOFF), 'Build in Default does not carry the handoff sentence');
@@ -663,18 +640,24 @@ ok(!defaultText.includes('When you delegate'), 'Build in Default never mentions 
 // The two promises the handoff grew (2026-10-24): the worker is handed its own
 // slice of the checklist through `todos`, and the main thread keeps none itself.
 ok(
-	multiText.includes('its own slice of the checklist as the subagent `todos` argument'),
-	'multi hands each worker its checklist slice through the subagent todos argument'
+	multiText.includes('its own slice of the checklist written into the prompt'),
+	'multi hands each worker its checklist slice in the prompt — there is no todos argument any more'
 );
+ok(multiText.includes('write those items as your own todo list'), 'multi orders the worker to build its own todo list before it starts');
+ok(multiText.includes('keep it current'), 'and to keep that list current while it works');
+eq(multiText.includes('as the subagent `todos` argument'), false, 'the deleted todos argument is gone from the tail');
 ok(
 	multiText.includes('do not write your own todo list in this conversation'),
 	'multi forbids the main thread from keeping its own todo list'
 );
 ok(multiText.includes('the main thread assigns work and reports back'), 'multi names who does what: workers work, the main thread assigns');
-for (const forbidden of ['slice of the checklist', 'todo list', '`todos`']) {
-	ok(!defaultText.includes(forbidden), 'Build in Default never mentions the checklist handoff: ' + forbidden);
+ok(defaultText.includes('execution-checklist section into your own todo list'), 'Build in Default asks for its OWN todo list');
+for (const forbidden of ['slice of the checklist', 'subagent `todos` argument', 'the workers\' hands']) {
+	ok(!defaultText.includes(forbidden), 'Build in Default never mentions the handoff: ' + forbidden);
 }
 eq(multiText, OLD_MULTI + ' ' + HANDOFF, 'Build in Multi is the old text plus one space and the handoff');
+ok(!multiText.includes('rewrite only its description'), 'the retired reuse note is gone from the Multi message');
+ok(!multiText.includes('Its name stays as it is'), 'and so is the sentence that explained the rename rule');
 ok(multiText.includes(OLD_MULTI + ' When you delegate'), 'exactly one space joins the instruction and the handoff — no welding into one command');
 eq(multiText.replace(' ' + HANDOFF, ''), OLD_MULTI, 'stripping the tail leaves the old multi text');
 // "Multi" is two characters shorter than "Default", so the delta is the tail
@@ -683,11 +666,11 @@ const LABEL_DELTA = build.BUILD_LABELS.default.length - build.BUILD_LABELS.multi
 eq(LABEL_DELTA, 2, 'the label delta is measured, not assumed');
 eq(
 	multiText.length - defaultText.length,
-	1 + HANDOFF.length - LABEL_DELTA,
-	'the only differences are the label word and the handoff tail'
+	1 + HANDOFF.length - LABEL_DELTA - DEFAULT_TAIL.length,
+	'the only differences are the label word, the handoff tail and the one Default sentence'
 );
 ok(sha256(multiText) !== OLD_MULTI_SHA256, 'the multi text is no longer the silent pre-change rendering');
-eq(sha256(multiText), sha256(OLD_MULTI + ' ' + HANDOFF), 'multi hashes as old multi plus exactly one sentence');
+eq(sha256(multiText), sha256(OLD_MULTI + ' ' + HANDOFF), 'multi hashes as old multi plus exactly the handoff tail');
 ok(multiText.startsWith('The user clicked "Build in Multi".'), 'multi still opens with the clicked label line');
 ok(defaultText.startsWith('The user clicked "Build in Default".'), 'default still opens with the clicked label line');
 eq(

@@ -23,12 +23,13 @@ import { fileURLToPath } from 'node:url';
 import { format } from 'node:util';
 
 import { GATE_DEFAULTS, NOTICE_PLUGIN } from './lib/cursor-plan.js';
-import { BUILD_PATH, BUILD_TARGETS, buildText } from './lib/build.js';
+import { BUILD_PATH, BUILD_TARGETS, buildText, makeBuildRoutes } from './lib/build.js';
 import { GATE_BRIDGE_PREFIX, GATE_SETTINGS_NS, installGateSection, makeGateRoutes } from './lib/gate-settings.js';
 // The event name is read from the projection, never re-spelled here: the merged
 // plugin appends ONE cursormodes/state per switch, and an event rename that this
 // file hard-coded would silently leave the fake session folding nothing.
 import { withTeamTails } from './lib/multi-prompt.js';
+import { boardOf } from './lib/board.js';
 import { MODE_EVENT, MODE_KEY, MODE_RECORD, PLAN_DOC_RECORD, setModeEventAppend } from './lib/projection.js';
 import { MODE_RULES, UI_BLOCK_SENTENCE, UI_BLOCK_SENTENCE_WITHOUT_TOOL } from './lib/prompts.js';
 // The expected marker text is built by the SHIPPED function, not re-spelled here:
@@ -121,7 +122,7 @@ process.env.DSH_HOME = join(fakeHome, '.dsh');
 // The team branch is exercised by flipping `spawn_teammate` below, which stands in
 // for a host that mounts it (a mount is fixed for the life of the process).
 /** Which optional tools the stub host reports as installed. */
-const installed = { create_ui_block: true, spawn_teammate: false };
+const installed = { create_ui_block: true, team_task_create: false, team_enabled: false };
 
 /** Stub cordis context capturing everything the plugin registers. */
 function makeContext(settingsService) {
@@ -162,8 +163,28 @@ function makeContext(settingsService) {
 					list: () => [...captured.registry.values()]
 				};
 			}
+			// The board predicate asks the SWITCH, not the registry: the official team
+			// tools register once and gate per root session through `when`, so a
+			// registered-but-switched-off tool must still read as "no board".
+			if (name === 'agentTeams') return { isEnabled: () => installed.team_enabled };
 			return undefined;
 		},
+		// 2026-11-30: the fork provider is registered on this service. The map is a
+		// real registry: registerProvider stores, getProvider reads back, and the
+		// disposer removes — the read-back in lib/fork-surface.js is what throws when
+		// it does not stick.
+		subagents: (() => {
+			const providers = new Map();
+			return {
+				providers,
+				registerProvider(provider) {
+					if (providers.has(provider.name)) throw new Error('duplicate provider ' + provider.name);
+					providers.set(provider.name, provider);
+					return () => providers.delete(provider.name);
+				},
+				getProvider: (name) => providers.get(name)
+			};
+		})(),
 		on(name, handler) {
 			const list = captured.handlers.get(name) ?? [];
 			list.push(handler);
@@ -209,8 +230,7 @@ function makeContext(settingsService) {
 			// time and assert that only that one wording degrades.
 			get(name) {
 				if (name === 'create_ui_block') return installed.create_ui_block ? {} : undefined;
-				if (name === 'spawn_teammate') return installed.spawn_teammate ? {} : undefined;
-				return undefined;
+				if (name === 'team_task_create') return installed.team_task_create ? {} : undefined;
 			}
 		},
 		commands: {
@@ -358,8 +378,9 @@ function makeApplySettings() {
 }
 
 const applySettings = makeApplySettings();
-const { ctx, captured, logged } = makeContext(applySettings.service);
+const { ctx, captured, logged, host } = makeContext(applySettings.service);
 const { apply } = await import('./lib/index.js');
+const forkSurface = await import('./lib/fork-surface.js');
 const savedArgv = process.argv.slice();
 if (typeof hostBin === 'string') process.argv = ['node', hostBin, 'web'];
 try {
@@ -373,13 +394,85 @@ try {
 
 // --- the merge's registration surface (§6.3) ---------------------------------
 same(captured.injects, [
+	// 2026-11-30: the fork provider is registered before the presets are derived,
+	// so it claims the first inject group. A host without the subagent service
+	// simply never fires that callback.
+	['subagents'],
 	['llm', 'systemPrompt', 'sessionProjections', 'tools'],
 	['settings'],
 	['webServer', 'agents'],
-	['webServer', 'settings']
-], 'the four inject groups are exactly the documented ones');
-same(captured.injectedWith, ['llm', 'systemPrompt', 'sessionProjections', 'tools'], 'the mode wiring owns the first inject');
-ok(!captured.injectedWith.includes('subagents'), 'the first inject no longer requires the subagent service: list_running_agent reads the live registry instead');
+	['webServer', 'settings'],
+	// 0.4.0: the merged subagent manager's two groups, mounted at the end of apply,
+	// plus the catalog tool's own group (it needs llm by definition, and a host
+	// without llm must not cost the other two).
+	['tools'],
+	['tools', 'llm'],
+	['tools', 'sessionProjections']
+], 'the eight inject groups are exactly the documented ones');
+same(captured.injectedWith, ['subagents'], 'the fork provider owns the first inject: the presets it feeds are derived straight after');
+same(captured.injects[1], ['llm', 'systemPrompt', 'sessionProjections', 'tools'], 'the mode wiring keeps its own group right behind it');
+ok(!captured.injects[1].includes('subagents'), 'the mode wiring itself never requires the subagent service');
+
+// The provider the presets point at, read back off the stub registry.
+const forkProvider = host.subagents.getProvider('fork-surface');
+ok(forkProvider !== undefined, 'the fork provider is registered under fork-surface');
+eq(forkProvider?.inheritsParentContext, true, 'it inherits the parent context: that is what makes it a fork');
+eq(JSON.stringify(forkProvider?.capabilities), JSON.stringify({ agentOptions: true, agentPreset: false, outputSchema: true, depthLimit: true }),
+	'its capabilities are the ones the fork tool advertises (unchanged by the seed source)');
+ok(typeof forkProvider?.prepareContinuable === 'function', 'it seeds through prepareContinuable, like the shipped fork provider');
+ok(typeof forkProvider?.start === 'undefined', 'and implements no start: the seed is the whole difference');
+
+// --- the seed itself: surface in, balanced append log out --------------------
+// A fake parent with the three things prepareContinuable reads, so the trimming
+// and renumbering rule is pinned without a real session log.
+const fakeParent = (events) => ({
+	surface: { nodes: events.map((_, i) => i) },
+	eventAt: (seq) => events[seq],
+	deriveEventMessage: (event) => (event.type === 'user/message' ? event.data : event.data.message)
+});
+const text = (t2) => ({ type: 'text', text: t2 });
+const call = (id, name) => ({ type: 'tool-call', id, name, arguments: '{}' });
+const userMsg = (id) => ({ id, role: 'user', source: { kind: 'user' }, content: [text('go')] });
+const assistantMsg = (id, blocks) => ({ id, role: 'assistant', source: { kind: 'model', provider: 'p', model: 'm' }, content: blocks });
+const resultMsg = (id, callId) => ({ id, role: 'tool', source: { kind: 'tool', callId }, toolCallId: callId, isError: false, content: [text('ok')] });
+const ev = (type, data, seq) => ({ type, seq, time: 1, data, surfaceOp: 'append' });
+
+const balanced = [
+	ev('user/message', userMsg('m1'), 0),
+	ev('assistant/message', { turn: 1, step: 1, stream: [], message: assistantMsg('m2', [call('c1', 'read')]) }, 1),
+	ev('tool/result', { turn: 1, step: 1, message: resultMsg('m3', 'c1') }, 2),
+	ev('assistant/message', { turn: 1, step: 2, stream: [{ n: 1 }], message: assistantMsg('m4', [call('c2', 'subagent_fork')]) }, 3)
+];
+const seedA = forkSurface.surfaceSeed(fakeParent(balanced));
+eq(seedA.length, 3, 'a seed ending on an unanswered call drops exactly that message');
+eq(seedA.every((e, i) => e.seq === i), true, 'the seed is renumbered from zero');
+eq(seedA.every((e) => e.surfaceOp === 'append'), true, 'every event is a plain append: the seed is a whole log, not an edit over one');
+eq(JSON.stringify(seedA.map((e) => e.type)), JSON.stringify(['user/message', 'assistant/message', 'tool/result']), 'the order of the surface is kept');
+eq(JSON.stringify(seedA[1].data.stream), '[]', 'the provider stream chunks are not copied; the validator only needs the array');
+eq(Object.keys(seedA[0].data).includes('content'), true, 'a user message is its own payload, not wrapped in {message}');
+eq(seedA[1].data.message.id, 'm2', 'the derived message keeps its durable id');
+
+// The run_code shape: the nested call never reaches the surface, so the entry
+// that gets dropped is the OUTER run_code message.
+const viaScript = [
+	ev('user/message', userMsg('m1'), 0),
+	ev('assistant/message', { turn: 1, step: 1, stream: [], message: assistantMsg('m2', [call('c1', 'run_code')]) }, 1)
+];
+const seedB = forkSurface.surfaceSeed(fakeParent(viaScript));
+eq(seedB.length, 1, 'a fork called from inside run_code drops the outer run_code message, not a nested one');
+eq(seedB[0].type, 'user/message', 'what is left is the user turn before it');
+
+// A balanced surface is copied whole; parallel calls count one each.
+const parallel = [
+	ev('user/message', userMsg('m1'), 0),
+	ev('assistant/message', { turn: 1, step: 1, stream: [], message: assistantMsg('m2', [call('c1', 'read'), call('c2', 'glob')]) }, 1),
+	ev('tool/result', { turn: 1, step: 1, message: resultMsg('m3', 'c1') }, 2),
+	ev('tool/result', { turn: 1, step: 1, message: resultMsg('m4', 'c2') }, 3)
+];
+eq(forkSurface.surfaceSeed(fakeParent(parallel)).length, 4, 'a balanced surface is copied whole, including parallel calls');
+const halfParallel = parallel.slice(0, 3);
+eq(forkSurface.surfaceSeed(fakeParent(halfParallel)).length, 1, 'half of a parallel pair drops the message and the result it already had');
+eq(forkSurface.surfaceSeed(fakeParent([])).length, 0, 'an empty surface seeds nothing, so the child starts fresh');
 
 eq(captured.projections.has('mode'), true, 'the merged plugin registers the mode projection');
 eq(captured.projections.has('cursorPlan'), false, 'the legacy cursorPlan projection is gone');
@@ -417,96 +510,33 @@ ok(501 < 502 && 502 < 600, 'the two orders bracket the official plan section wit
 // regression this pins.
 eq(captured.commands.length, 0, 'no mode command registers at all');
 
-eq(captured.tools.length, 2, 'two tools register');
+eq(captured.tools.length, 3, 'three tools register synchronously: create_plan plus the merged manager\'s two');
 const toolOf = (name) => captured.tools.find((entry) => entry.name === name);
 const planTool = toolOf('create_plan');
-same(captured.tools.map((entry) => entry.name).sort(), ['create_plan', 'list_running_agent'], 'the two model-facing tools, and no third');
+same(captured.tools.map((entry) => entry.name).sort(), ['create_plan', 'list_running_agent', 'subagent_archive'],
+	'the model-facing tools this package owns, the merged manager included');
 eq(toolOf('request_more_edits'), undefined, 'the quota request tool is gone with the quota mechanism (2026-11-16)');
 
-// --- list_running_agent reads the live registry, not the catalog -------------
+// --- one handler per hook (§5.4a) -------------------------------------------
 //
-// Regression guard for 2026-11-20. The tool used to enumerate children through
-// `host.subagents.listChildren` / `listDescendants`: 740 serial cold catalog
-// reads took 61-83 s on a 740-child tree, and an EMPTY answer still walked the
-// whole tree. The stub host has NO `subagents` object at all, so every assertion
-// below fails on that implementation (the empty-registry one throws outright) —
-// which is exactly why the old check, which never reached execute(), passed.
-const runningTool = toolOf('list_running_agent');
-function fakeChild(id, header, status, label) {
-	const session = { id, header: { id, createdAt: 0, isSeeded: false, ...header }, projected: new Map() };
-	// The unit's own state; the stub's snapshot applies the kernel's view.
-	if (label !== undefined) session.projected.set('subagent', { identity: { mode: 'continuable', label, seq: 0 } });
-	return { id, status, session };
-}
-const childHeader = { origin: 'subagent', parentSession: 'caller', delegationDepth: 1 };
-const grandHeader = { origin: 'subagent', parentSession: 'child-a', delegationDepth: 2 };
-captured.registry.set('caller', fakeChild('caller', {}, 'running'));
-captured.registry.set('child-a', fakeChild('child-a', childHeader, 'running', 'child-a task'));
-captured.registry.set('child-b', fakeChild('child-b', childHeader, 'running', 'child-b task'));
-captured.registry.set('grandchild', fakeChild('grandchild', grandHeader, 'running', 'grandchild task'));
-captured.registry.set('idle-child', fakeChild('idle-child', childHeader, 'idle', 'idle task'));
-captured.registry.set('sibling-root', fakeChild('sibling-root', {}, 'running'));
-
-const runList = (args = {}) => runningTool.execute(args, { agent: captured.registry.get('caller') });
-
-// ① default: direct running children only, in the pre-change row shape.
-const direct = await runList();
-same(direct.map((row) => row.id).sort(), ['child-a', 'child-b'], '① default lists direct running children only (no grandchild, no idle child, no sibling root)');
-same(Object.keys(direct[0] ?? {}).sort(), ['id', 'label', 'status'], '① default rows carry exactly id/label/status — the shape callers already parse');
-eq(direct.find((row) => row.id === 'child-a')?.label, 'child-a task', "① label is the child's own creation label");
-
-// ② include_descendants: everything below the caller, with parent and depth.
-const all = await runList({ include_descendants: true });
-same(all.map((row) => row.id).sort(), ['child-a', 'child-b', 'grandchild'], '② include_descendants adds the grandchild');
-same(
-	all.find((row) => row.id === 'grandchild'),
-	{ id: 'grandchild', label: 'grandchild task', status: 'running', parent: 'child-a', depth: 2 },
-	'② the grandchild reports its direct parent and edge distance 2 (a direct child is 1)'
-);
-same(
-	all.find((row) => row.id === 'child-a'),
-	{ id: 'child-a', label: 'child-a task', status: 'running', parent: 'caller', depth: 1 },
-	'② a direct child reports parent=caller depth=1'
-);
-
-// ③ no live agent at all: an empty array, not a throw. The caller object stays
-// outside the registry, which is exactly what an empty tree looks like.
-const savedRegistry = new Map(captured.registry);
-const callerAgent = captured.registry.get('caller');
-captured.registry.clear();
-same(await runningTool.execute({}, { agent: callerAgent }), [], '③ an empty registry answers [] (the catalog version threw: no host.subagents)');
-same(await runningTool.execute({ include_descendants: true }, { agent: callerAgent }), [], '③ an empty registry answers [] in descendant mode too');
-for (const [id, agent] of savedRegistry) captured.registry.set(id, agent);
-
-// ④ the caller is never one of its own rows.
-ok(!direct.some((row) => row.id === 'caller'), '④ the caller is excluded from the direct list');
-ok(!all.some((row) => row.id === 'caller'), '④ the caller is excluded from the descendant list');
-
-// Unchanged fallback: a child with no creation label and no title.
-captured.registry.set('bare', fakeChild('bare', childHeader, 'running'));
-eq((await runList()).find((row) => row.id === 'bare')?.label, '(no label)', 'a child with no label and no title keeps the (no label) fallback');
-captured.registry.delete('bare');
-
-// --- one handler per hook (§5.4a), plus the 0.2.1 todos handover ------------
+// 2026-11-23: the subagent manager moved INTO this package (0.4.0), so its hooks
+// register here too. The modes' handlers are still FIRST on each key, which is
+// what the lookups below rely on.
 //
-// 0.2.1 merged `dsh-subagent-todos` 0.1.0 into this package, so the surface is
-// six keys and NOT four. The two shared events keep exactly the two handlers
-// the merge documents: the modes' own (registered first, so outermost) and the
-// handover's (idempotent re-patch / `next()` unwrapped), which cannot change
-// the decision either way. `tools/change` and `agent/created` are the
-// handover's alone - nothing else in this package listens to them.
+// 2026-11-29: the `todos` handover is deleted, and it took two handlers with it —
+// the schema patch's `tools/change` and its `agent/created` latch. What is left is
+// the modes plus the manager's own three.
 const counts = Object.fromEntries([...captured.handlers].map(([key, list]) => [key, list.length]));
 same(Object.keys(counts).sort(), [
-	'agent/created',
 	'agent/pre-step',
 	'tools/change',
 	'tools/post-execute',
 	'tools/pre-execute'
-], 'exactly five hook keys, no stragglers: ' + show(Object.keys(counts).sort()));
-eq(counts['agent/pre-step'], 2, 'two agent/pre-step: the modes (outermost) + the todos re-patch');
-eq(counts['tools/post-execute'], 2, 'two tools/post-execute: the modes (outermost) + the todos claim');
-eq(counts['tools/change'], 1, 'one tools/change - the hook that puts todos on the step-1 schema');
-eq(counts['agent/created'], 1, 'one agent/created - the latch armed at creation');
+], 'exactly four hook keys, no stragglers: ' + show(Object.keys(counts).sort()));
+eq(counts['agent/pre-step'], 2, 'agent/pre-step: the modes, then the manager');
+eq(counts['tools/post-execute'], 2, 'tools/post-execute: the modes, then the manager');
+eq(counts['tools/change'], 1, 'tools/change: the manager wrap retry only — the todos schema patch is gone');
+eq(counts['agent/created'], undefined, 'no agent/created: the deleted handover was the only one who waited for it');
 ok(counts['agent/inbox/claimed'] === undefined, 'no agent/inbox/claimed: the quota wake observer is gone');
 ok(counts['agent/inbox/inserted'] === undefined, 'no agent/inbox/inserted: the commit lives in agent/pre-step now');
 const preExecute = captured.handlers.get('tools/pre-execute');
@@ -551,39 +581,21 @@ eq(new Set(captured.routes.map((route) => route.path)).size, 9, 'nine distinct p
 // --- create_plan schema survives real defineTool validation ------------------
 eq(planTool?.parameters?.type, 'object', 'create_plan parameters are an object schema');
 same(planTool?.parameters?.required, ['plan'], 'only the plan field is required');
-same(Object.keys(planTool?.parameters?.properties ?? {}).sort(), ['name', 'overview', 'plan', 'todos'], 'the four parameters, sorted');
-eq(planTool?.parameters?.properties?.todos?.type, 'array', 'todos is an array');
-same(
-	(planTool?.parameters?.properties?.todos?.items?.required ?? []).slice().sort(),
-	['content', 'id', 'status'],
-	'each todo requires content, id and status'
-);
-same(
-	planTool?.parameters?.properties?.todos?.items?.properties?.status?.enum,
-	['pending', 'in_progress', 'completed', 'cancelled'],
-	'the todo status enum is the shipped four'
-);
+same(Object.keys(planTool?.parameters?.properties ?? {}).sort(), ['name', 'overview', 'plan'], 'the three parameters, sorted');
+eq(planTool?.parameters?.properties?.todos, undefined, 'the checklist is NOT a parameter any more: it is a section of the plan body (2026-11-23)');
+eq(planTool?.parameters?.properties?.plan?.description,
+	'The complete plan, as markdown, starting with a # heading that names it. The execution checklist belongs in the body as its own section.',
+	'the plan parameter says where the checklist lives');
 ok(String(planTool?.description ?? '').startsWith('Use this tool to create a concise plan'), 'the shipped description is verbatim');
+ok(String(planTool?.description ?? '').includes('The execution checklist is a section of the plan BODY, not a field of this call'),
+	'the description points the checklist at the body, not at a parameter');
 eq(planTool?.output?.schema?.type, 'object', 'the output schema is an object');
 eq(planTool?.output?.schema?.additionalProperties, false, 'the output schema is closed');
-same(Object.keys(planTool?.output?.schema?.properties ?? {}).sort(), ['path', 'title', 'todos'], 'the output carries path, title and the checklist');
+same(Object.keys(planTool?.output?.schema?.properties ?? {}).sort(), ['path', 'title'], 'the output carries the path and the title, and no checklist');
+eq(planTool?.output?.schema?.properties?.todos, undefined, 'no todos rides back out: the body is the only copy');
 eq(planTool?.output?.schema?.properties?.path?.type, 'string', 'path is a string');
 ok((planTool?.output?.schema?.required ?? []).includes('path'), 'path is required on output');
 ok((planTool?.output?.schema?.required ?? []).includes('title'), 'title is required on output');
-// The checklist leaves the tool with the plan: it used to be dropped here, which
-// is how the card and the Build bridge lost the very list the model wrote.
-eq(planTool?.output?.schema?.properties?.todos?.type, 'array', 'the output carries the checklist as an array');
-ok((planTool?.output?.schema?.required ?? []).includes('todos'), 'todos is required on output, so a plan without one still answers []');
-same(
-	(planTool?.output?.schema?.properties?.todos?.items?.required ?? []).slice().sort(),
-	['content', 'id', 'status'],
-	'the returned todo keeps the id the plan declared'
-);
-eq(
-	planTool?.output?.schema?.properties?.todos?.items?.additionalProperties,
-	false,
-	'the returned todo is closed, so no extra key rides along'
-);
 
 // --- the constant: one text for every mode, on every request -----------------
 // 2026-10-29 (stable prefix): the section no longer varies with the mode. That is
@@ -632,11 +644,13 @@ const enterMulti = await switchTo(teamAgent, 'multi');
 same(teamSession.appended, [{ type: MODE_RECORD, data: { mode: 'multi' } }], 'entering multi appends the same plugin record');
 matches((enterMulti.messages ?? []).at(-1)?.content?.[0]?.text, /The user switched this session to multitask mode\./, 'entering multi carries the switch notice');
 eq(multiSection?.text({ agent: teamAgent }), '', 'and still empty inside multi mode: the rules are rendered once, by the constant');
-installed.spawn_teammate = true;
-eq(multiSection?.text({ agent: teamAgent }), '', 'a mounted spawn_teammate changes nothing here either: its text lives in the constant, not this slot');
-installed.spawn_teammate = false;
-ok(MODE_RULES.includes('NEVER await or sleep'), 'the multitask rules moved into the constant verbatim');
-ok(!MODE_RULES.includes('spawn_teammate'), 'the Agent Teams tails stay a deployment variant, never part of the constant');
+ok(MODE_RULES.includes('NEVER await or sleep'), 'the multitask rules are in the constant verbatim');
+ok(!MODE_RULES.includes('spawn_teammate'), 'the board sentence names the task board, never spawn_teammate');
+eq(MODE_RULES.split('共享任务板').length - 1, 0, 'the constant carries NO board sentence: it is spliced per host');
+eq(withTeamTails(MODE_RULES).split('共享任务板').length - 1, 1, 'the splice adds it exactly once');
+for (const retired of ['This holds for teammates too', 'not over-decomposition', 'When the user explicitly asks for Agent Teams']) {
+	eq(MODE_RULES.split(retired).length - 1, 0, 'the retired English team tail is gone: ' + retired);
+}
 
 // --- the mode marker: one line, appended by agent/pre-step -------------------
 // 2026-11-16: the marker left the runtime-context provider (it could be a
@@ -649,6 +663,44 @@ const markerIn = (decision) => (decision?.messages ?? [])
 	.filter((message) => typeof message.content?.[0]?.text === 'string' && /^<当前模式>[^<]+<\/当前模式>/.test(message.content[0].text))
 	.map((message) => message.content[0].text);
 const markerText = (mode) => modeMarkerText(mode);
+// Since 2026-11-21 the marker may carry a THIRD line (记忆库：.dsh/knowledge/<code>/)
+// when the session has a short code. This check cannot know that code, so the
+// two-line text is a PREFIX requirement; the first line must still be exactly
+// <当前模式>…</当前模式>.
+function sameMarker(actual, mode, label) {
+	const text = actual.length === 1 ? actual[0] : null;
+	ok(
+		typeof text === 'string'
+			&& text.startsWith(markerText(mode))
+			&& /^<当前模式>[^<>\n]+<\/当前模式>\n/.test(text),
+		label + ' — got ' + show(actual),
+	);
+}
+// The third line exists only when a short code is supplied; without one the
+// marker stays two lines. Expected is built from the shipped function so the
+// rule text is never re-spelled here.
+eq(
+	modeMarkerText('multi', '4f5909b6'),
+	modeMarkerText('multi') + '\n记忆库：.dsh/knowledge/4f5909b6/',
+	'unit: a short code appends the 记忆库 line as the marker\'s third line',
+);
+eq(modeMarkerText('multi').split('\n').length, 2, 'unit: without a short code the marker stays two lines');
+// The action line's byte budget: 227 bytes after the 2026-11-30 change, which
+// dropped the reuse clause and named the fork as the way to dispatch.
+eq(Buffer.byteLength(modeMarkerText('multi').split('\n')[1], 'utf8'), 227,
+	'unit: the multitask action line is 227 bytes');
+eq(Buffer.byteLength(modeMarkerText('multi', '4f5909b6'), 'utf8'), 303,
+	'unit: the whole three-line marker is 303 bytes (marker 38 + 1 + 227 + 1 + 记忆库 36)');
+// The same budget for plan mode: it now says what belongs in the plan.
+eq(Buffer.byteLength(modeMarkerText('plan').split('\n')[1], 'utf8'), 117,
+	'unit: the plan action line is 117 bytes');
+eq(Buffer.byteLength(modeMarkerText('plan', '4f5909b6'), 'utf8'), 188,
+	'unit: the whole three-line plan marker is 188 bytes');
+// The appended clause is the third of the four places the checklist discipline is
+// said out loud (Build tail, mode rules, marker); its wording must not drift.
+ok(modeMarkerText('multi').split('\n')[1].endsWith('；派活时先让每个子代理把清单建成自己的 todo 再动手'),
+	'unit: the multitask action line ends with the build-your-own-todo clause');
+ok(modeMarkerText('plan').split('\n')[1].includes('todo') === false, 'unit: plan mode carries no todo clause (its delegation is read-only research)');
 /** Mimic the loop: the messages a step returned are the next step's history. */
 const commitMessages = (target, decision) => {
 	for (const message of decision?.messages ?? []) target.session.history.push(message);
@@ -682,11 +734,11 @@ eq(planSection.text({ agent: markMultiAgent }), planSection.text({ agent: markPl
 // (b) a step that delivers the user's message carries the marker for the mode in
 //     force, spelled the way the rules spell it
 const defaultMarker = await markerStep(markDefaultAgent, [{ role: 'user', source: { kind: 'user' } }]);
-same(markerIn(defaultMarker), [markerText('default')], '(b) default mode is marked default');
+sameMarker(markerIn(defaultMarker), 'default', '(b) default mode is marked default');
 const planMarker = await markerStep(markPlanAgent, [{ role: 'user', source: { kind: 'user' } }]);
-same(markerIn(planMarker), [markerText('plan')], '(b) plan mode is marked plan');
+sameMarker(markerIn(planMarker), 'plan', '(b) plan mode is marked plan');
 const multiMarker = await markerStep(markMultiAgent, [{ role: 'user', source: { kind: 'user' } }]);
-same(markerIn(multiMarker), [markerText('multitask')], '(b) multi is spelled multitask, the word the rules use, not the persisted id');
+sameMarker(markerIn(multiMarker), 'multi', '(b) multi is spelled multitask, the word the rules use, not the persisted id');
 eq(markerIn(multiMarker)[0].includes('multi<'), false, '(b) ... and never the bare persisted id');
 
 // (c) a step that delivered no user message appends nothing: the marker already
@@ -699,13 +751,13 @@ same(markerIn(quietAgain), [], '(c) ... and still none on the step after it');
 // (d) a marker that disagrees with the mode in force is followed by the right one
 markPlanSession.append(MODE_EVENT, { mode: 'multi' });
 const movedStep = await markerStep(markPlanAgent, [{ role: 'user', source: { kind: 'schedule' } }]);
-same(markerIn(movedStep), [markerText('multitask')], '(d) a stale marker is not trusted: the right one follows it');
+sameMarker(markerIn(movedStep), 'multi', '(d) a stale marker is not trusted: the right one follows it');
 
 // (e) compaction folds the marker away -> the next step puts it back, WITHOUT a
 //     new user message. That is what makes compression a trigger, not a risk.
 markMultiSession.history = [{ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'hi' }] }];
 const foldedStep = await markerStep(markMultiAgent, [{ role: 'user', source: { kind: 'subagent-settled' } }]);
-same(markerIn(foldedStep), [markerText('multitask')], '(e) a compaction that dropped the marker brings it back on the next step');
+sameMarker(markerIn(foldedStep), 'multi', '(e) a compaction that dropped the marker brings it back on the next step');
 
 // (f) the marker rides the step, not the section: a switch cannot touch the bytes
 const switchSession = makeSession(captured, 's-marker-switch');
@@ -728,44 +780,85 @@ roundSteps.push(await markerStep(roundAgent, [{ role: 'user', source: { kind: 't
 roundSteps.push(await markerStep(roundAgent, [{ role: 'user', source: { kind: 'subagent-settled' } }]));
 const roundMarkers = roundSteps.flatMap((step) => markerIn(step));
 eq(roundMarkers.length, 1, '(g) three steps of one round carry exactly one marker, not one per step');
-same(roundMarkers, [markerText('default')], '(g) ... and that one marker is the default-mode line, note included');
+sameMarker(roundMarkers, 'default', '(g) ... and that one marker is the default-mode line, note included');
 eq(roundSession.history.filter((message) => markerIn({ messages: [message] }).length === 1).length, 1, '(g) the history the next step reads holds that same single marker');
 
 
-// (d) the Agent Teams branch: what the host mounts selects the text -------------
-// A host that mounts spawn_teammate gets the three tails spliced into the same
-// constant; a host that does not (4000) must keep rendering the plain constant,
-// byte for byte, or every 4000 request would carry team rules it cannot use.
-const TEAM_ANCHORS = [
-	'set to `true`.',
-	'you will be notified when the subagent completes.',
-	'not about maximizing the number of parallel agents.'
-];
-const TEAM_TAILS = [
-	'When the user explicitly asks for Agent Teams',
-	'This holds for teammates too',
-	'not over-decomposition'
-];
+// --- a subagent gets NOTHING (2026-11-23) ------------------------------------
+// This package serves the MAIN agent: a child session must receive neither the
+// mode rules nor the per-step marker, and the plan-mode gate must not judge its
+// calls. 判据 subagent-scope.js: origin === 'subagent' || delegationDepth > 0,
+// the same predicate list-running-agent used before it moved out.
+const childSession = makeSession(captured, 's-child');
+childSession.header = { id: 's-child', createdAt: 0, isSeeded: true, origin: 'subagent', parentSession: 's1', delegationDepth: 1 };
+const childAgent = makeAgent(childSession);
+eq(planSection.text({ agent: childAgent }), '', 'ASSERT 1: a subagent session gets an EMPTY policy section');
+eq(planSection.text({ agent }), MODE_RULES, 'ASSERT 2: a main-agent session still gets the whole constant');
+const depthSession = makeSession(captured, 's-depth');
+depthSession.header = { id: 's-depth', delegationDepth: 2 };
+eq(planSection.text({ agent: makeAgent(depthSession) }), '', 'a positive delegationDepth alone also means subagent');
+const forkSession = makeSession(captured, 's-fork');
+forkSession.header = { id: 's-fork', parentSession: 's1' };
+eq(planSection.text({ agent: makeAgent(forkSession) }), MODE_RULES, 'a fork is NOT a subagent: parentSession alone must not swallow the rules');
+const childStep = await markerStep(childAgent, [{ role: 'user', source: { kind: 'user' } }]);
+same(markerIn(childStep), [], 'a subagent step carries no <当前模式> marker');
+childSession.append(MODE_EVENT, { mode: 'plan' });
+same(await preExecuteHandler({ agent: childAgent, name: 'write', arguments: { file_path: 'C:\\tmp\\x.txt' } }, next),
+	{ kind: 'allow' }, 'the plan write gate does not judge a subagent call');
+const mainGateSession = makeSession(captured, 's-main-gate');
+mainGateSession.append(MODE_EVENT, { mode: 'plan' });
+const mainDenied = await preExecuteHandler({ agent: makeAgent(mainGateSession), name: 'write', arguments: { file_path: 'C:\\tmp\\x.txt' } }, next);
+eq(mainDenied?.kind, 'deny', 'the same call from a MAIN agent is still denied: 主代理路径未改');
+
+// (d) the Agent Teams sentence is spliced per host (2026-11-23) --------------
+// MODE_RULES does NOT carry the board sentence: a host without
+// `team_task_create` must not read "instances with Agent Teams also have a
+// board", and the instance decides. With the tool mounted, multi-prompt splices
+// one 154-byte sentence behind the single "set to `true`." anchor.
+const BOARD = '装了 Agent Teams 的实例还挂着一块共享任务板';
+const BT = String.fromCharCode(96);
+const ANCHOR = '而不是另起一个。';
+const RETIRED_TAILS = ['When the user explicitly asks for Agent Teams', 'This holds for teammates too', 'not over-decomposition'];
 const countIn = (text, needle) => text.split(needle).length - 1;
-const plain = planSection.text({ agent: markDefaultAgent });
-for (const tail of TEAM_TAILS) eq(countIn(plain, tail), 0, '(d) without the mount the section never carries: ' + tail);
-installed.spawn_teammate = true;
-const teamText = planSection.text({ agent: markDefaultAgent });
-eq(teamText, withTeamTails(MODE_RULES), '(d) with the mount the section is the shared reducer applied to the constant, not a hand-built variant');
-eq(countIn(teamText, TEAM_TAILS[0]), 1, '(d) and the first tail is spliced once, not twice');
-ok(teamText.length > plain.length, '(d) ... which is longer than the plain constant');
-for (let i = 0; i < TEAM_ANCHORS.length; i += 1) {
-	eq(countIn(teamText, TEAM_TAILS[i]), 1, '(d) each tail lands exactly once: ' + TEAM_TAILS[i]);
-	ok(teamText.indexOf(TEAM_ANCHORS[i]) < teamText.indexOf(TEAM_TAILS[i]), '(d) each tail lands after its own anchor: ' + TEAM_TAILS[i]);
-	eq(countIn(plain, TEAM_ANCHORS[i]), 1, '(d) the anchors are single occurrences in the constant, so one splice cannot land twice: ' + TEAM_ANCHORS[i]);
-}
-eq(planSection.text({ agent: markPlanAgent }), teamText, '(d) the team text does not vary with the mode');
-eq(planSection.text({ agent: markDefaultAgent }), teamText, '(d) nor between two calls with the same mount, so the bytes stay stable per request');
+const sectionAt = () => planSection.text({ agent: markDefaultAgent });
+const plain = sectionAt();
+eq(countIn(plain, BOARD), 0, '(d) without the board the section never mentions it');
+eq(plain.length, MODE_RULES.length, '(d) the section is the whole constant, not a fragment');
+for (const tail of RETIRED_TAILS) eq(countIn(plain, tail), 0, '(d) a retired team tail is gone: ' + tail);
+// The regression this section exists for: the tool IS registered and the
+// session switch is OFF. Reading the registry said "board", so the model was
+// told to use a tool its step could not reach. The switch is the answer.
+installed.team_task_create = true;
+installed.team_enabled = false;
+eq(sectionAt(), plain, '(d) a registered but SWITCHED-OFF board reads as no board');
+installed.team_enabled = true;
+const teamText = sectionAt();
+installed.team_enabled = false;
+installed.team_task_create = false;
+eq(teamText, withTeamTails(MODE_RULES), '(d) with the mount the section is the shared reducer applied to the constant');
+eq(countIn(teamText, BOARD), 1, '(d) the board sentence arrives exactly once');
+eq(Buffer.byteLength(teamText, 'utf8') - Buffer.byteLength(plain, 'utf8'), 154, '(d) exactly the one tail: +154 bytes');
+eq(countIn(plain, ANCHOR), 1, '(d) the anchor is a single occurrence in the constant (a second one would silently stay unspliced)');
+ok(teamText.indexOf(BOARD) > teamText.indexOf(ANCHOR), '(d) the tail lands after its anchor');
+eq(sectionAt(), plain, '(d) the plain constant comes back, byte for byte, when the mount is gone');
 installed.create_ui_block = false;
-eq(planSection.text({ agent: markDefaultAgent }), teamText.replace(UI_BLOCK_SENTENCE, UI_BLOCK_SENTENCE_WITHOUT_TOOL), '(d) the tool-free wording still applies on top of the team variant');
+eq(sectionAt(), plain.replace(UI_BLOCK_SENTENCE, UI_BLOCK_SENTENCE_WITHOUT_TOOL), '(d) the tool-free wording applies on top of the plain variant');
+installed.team_task_create = true;
+installed.team_enabled = true;
+eq(sectionAt(), teamText.replace(UI_BLOCK_SENTENCE, UI_BLOCK_SENTENCE_WITHOUT_TOOL), '(d) ... and on top of the team variant');
+installed.team_enabled = false;
+installed.team_task_create = false;
 installed.create_ui_block = true;
-installed.spawn_teammate = false;
-eq(planSection.text({ agent: markDefaultAgent }), MODE_RULES, '(d) and the plain constant comes back, byte for byte, when the mount is gone');
+// The byte baselines the plan and the lead pin, on the literal as written.
+const PH = '$' + '{UI_BLOCK_SENTENCE}';
+eq(Buffer.byteLength(MODE_RULES.replace(UI_BLOCK_SENTENCE, PH), 'utf8'), 11515,
+	'(d) the constant is 11,515 bytes: the board sentence is not baked in');
+eq(Buffer.byteLength(teamText.replace(UI_BLOCK_SENTENCE, PH), 'utf8'), 11669,
+	'(d) the spliced text is 11,669 bytes');
+// And the whole prompts.js stays free of the retired tool name, so an old tail
+// cannot come back through the constant instead of the splice.
+const promptsSource = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'lib', 'prompts.js'), 'utf8');
+eq(promptsSource.split('spawn_teammate').length - 1, 0, '(d) prompts.js never names spawn_teammate');
 
 // --- §5.4(b): the plan write gate, driven through the real handler ----------
 // A refusal here must be the plan-mode sentence, name the target it refused, and
@@ -936,7 +1029,7 @@ console.error = realConsoleError;
 const result = await planTool.execute({ name: 'Add install docs', overview: 'Short.', plan: '# Add install docs\n\nDo it.\n' }, {});
 ok(typeof result?.path === 'string' && result.path.endsWith('.plan.md'), 'the plan lands in a .plan.md: ' + show(result?.path));
 eq(result?.title, 'Add install docs', 'the title is the first heading');
-same(result?.todos, [], 'a plan with no checklist answers an empty list, not undefined');
+eq(result?.todos, undefined, 'the plan result carries no checklist field: it lives in the body now');
 ok(typeof result?.path === 'string' && result.path.startsWith(join(fakeHome, '.dsh', 'plans')), 'landed under the throwaway home, never the real ~/.dsh/plans');
 ok(typeof result?.path === 'string' && existsSync(result.path), 'the plan file exists on disk');
 const written = typeof result?.path === 'string' && existsSync(result.path) ? readFileSync(result.path, 'utf8') : '';
@@ -951,23 +1044,18 @@ ok(
 	typeof rendered?.[0]?.text === 'string' && rendered[0].text.startsWith('Plan file: ' + result.path + '\n'),
 	'the card scrapes this first line: ' + show(String(rendered?.[0]?.text ?? '').split('\n')[0])
 );
-// A plan WITH a checklist returns it whole, id included: the card renders it and
-// the Build bridge writes it into the session on approval.
+// 2026-11-23: the checklist is a section of the BODY, so it must survive on disk
+// as prose and must NOT be copied into frontmatter (the tool has no `todos`
+// parameter, so an argument by that name is ignored).
 const planned = await planTool.execute({
 	name: 'Checklist plan',
-	plan: '# Checklist plan\n\n## 方案设计\n\n...\n',
-	todos: [
-		{ id: 'backup', content: 'back up the files', status: 'pending' },
-		{ id: 'restart', content: 'restart the instance', status: 'pending' }
-	]
+	plan: '# Checklist plan\n\n## 方案设计\n\n...\n\n## 执行清单\n\n- back up the files\n- restart the instance\n',
+	todos: [{ id: 'backup', content: 'back up the files', status: 'pending' }]
 }, {});
-same(planned?.todos, [
-	{ id: 'backup', content: 'back up the files', status: 'pending' },
-	{ id: 'restart', content: 'restart the instance', status: 'pending' }
-], 'the checklist the model passed comes back with the plan, ids intact');
-// The frontmatter keeps the whole list too, so a reload still has it.
+eq(planned?.todos, undefined, 'a `todos` argument is ignored: the result has no checklist field');
 const plannedText = existsSync(planned.path) ? readFileSync(planned.path, 'utf8') : '';
-ok(plannedText.includes('content: back up the files'), 'the plan file frontmatter carries the checklist');
+ok(plannedText.includes('- back up the files'), 'the checklist stays in the body, verbatim');
+ok(!plannedText.includes('todos'), 'the frontmatter carries no todos key any more');
 // The plan-doc section below asserts WHAT one call publishes, so it runs with ONE
 // plan file in `plans/`. `notePlanActivity` claims every `*.plan.md` whose BIRTH
 // falls inside the window of the call in flight (lib/plan.js:222-230), and the two
@@ -1089,30 +1177,25 @@ eq((await callRoute(buildRoute, { method: 'GET' })).status, 405, 'another verb i
 eq((await callRoute(buildRoute)).status, 400, 'a missing body is refused');
 eq(buildAgent.steered.length, 2, 'only a loopback POST naming a live session steers');
 
-// --- the approved checklist: default build writes it, multi writes none ------
-// (2026-10-24) A Build click lands while the session is idle, and the message it
-// steers opens the next turn — whose `turn/start` clears the kernel's `todos`
-// projection in the same breath. So this route may never append it: a default
-// build STAGES the list and the one pre-step writes it inside that turn, while a
-// multi build keeps it in the card alone (the workers get their own slices
-// through `subagent`'s `todos` argument).
+// --- no checklist reaches the session any more (2026-11-23) -----------------
+// The execution checklist is a section of the plan BODY. The Build route writes
+// the ONE message and nothing else: no staging, no `todo/write`, no "Todo from
+// the plan" line. A `todos` field in the body — what the card still sends until
+// its second-phase cleanup — is ignored, not validated, and never written.
+const checklistIn = (decision) => (decision?.messages ?? []).filter((message) => JSON.stringify(message).includes('Todo from the plan:'));
 const todoSession = makeSession(captured, 's-build-todos');
 const todoAgent = makeAgent(todoSession);
 captured.agents.set('s-build-todos', todoAgent);
 const checkedBuild = await callRoute(buildRoute, { body: {
 	sessionId: 's-build-todos',
 	choice: 'default',
-	todos: [
-		{ id: 'a', content: '  back up  ', status: 'completed' },
-		{ id: 'b', content: 'run the checks', status: 'in_progress' },
-		{ id: 'c', content: 'restart', status: 'pending' },
-		{ id: 'd', content: 'dropped', status: 'cancelled' }
-	]
+	todos: [{ id: 'a', content: 'back up', status: 'pending' }]
 } });
-eq(checkedBuild.status, 200, 'a default build carrying a checklist is accepted');
-same(todoSession.appended, [],
-	'a default build appends nothing while the session is idle: that is the write turn/start used to wipe');
-eq(todoAgent.steered.length, 1, 'and still steers the one build message');
+eq(checkedBuild.status, 200, 'a build carrying a legacy todos field is still accepted');
+eq(todoAgent.steered.length, 1, 'and steers the one build message');
+eq(todoAgent.steered[0]?.content?.[0]?.text, buildText('default'), 'the message is the Default text');
+ok(String(todoAgent.steered[0]?.content?.[0]?.text ?? '').includes('execution-checklist section into your own todo list'),
+	'Default asks the agent to build its own list; it never carries one itself');
 
 /** One step the way the loop runs it: this turn's `turn/start`, then the pre-step. */
 const enterStep = async (target, turn) => {
@@ -1120,99 +1203,53 @@ const enterStep = async (target, turn) => {
 	return preStep({ agent: target, signal: { aborted: false } }, async () => ({ kind: 'enter', messages: [] }));
 };
 const firstTurn = await enterStep(todoAgent, 1);
-same(todoSession.appended, [
-	{ type: 'turn/start', data: { turn: 1 } },
-	{ type: 'todo/write', data: { todos: [
-		{ content: 'back up', status: 'completed' },
-		{ content: 'run the checks', status: 'in_progress' },
-		{ content: 'restart', status: 'pending' }
-	] } }
-], 'ONE todo/write, AFTER turn/start, inside the turn the click opened: id dropped, trimmed, cancelled skipped');
-const secondTurn = await enterStep(todoAgent, 2);
-eq(todoSession.appended.filter((event) => event.type === 'todo/write').length, 1,
-	'exactly one write per click: the staged list is deleted on sight, never replayed');
-eq(todoSession.appended.at(-1)?.type, 'turn/start',
-	'the NEXT turn is not re-seeded: per-turn clearing stays the kernel\'s');
+same(todoSession.appended, [{ type: 'turn/start', data: { turn: 1 } }],
+	'the step the click opened writes NO todo/write: the plugin never seeds a list');
+same(checklistIn(firstTurn), [], 'and no "Todo from the plan" notice is appended any more');
 
-// The checklist reaches the MODEL once, as the turn's opening context — never as
-// a live mirror of the projection. Re-rendering it every step is exactly what a
-// runtime-context section would do, and it would append a snapshot per edit.
-const checklistIn = (decision) => (decision?.messages ?? []).filter((message) => JSON.stringify(message).includes('Todo from the plan:'));
-eq(checklistIn(firstTurn).length, 1, 'the approved checklist reaches the model exactly once, on the turn the click opened');
-ok(JSON.stringify(checklistIn(firstTurn)[0]).includes('[x] back up · [>] run the checks · [ ] restart'), '... naming every kept item and its status, with the cancelled one dropped');
-eq(checklistIn(secondTurn).length, 0, '... and never again: the next turn runs as a normal session with no re-injection');
+eq((await callRoute(buildRoute, { body: { sessionId: 's-build-todos', choice: 'multi', todos: [] } })).status, 200,
+	'a multi build with an empty list is accepted too');
+eq(todoAgent.steered.length, 2, 'and steers its own message');
+await enterStep(todoAgent, 2);
+eq(todoSession.appended.filter((event) => event.type === 'todo/write').length, 0, 'still zero todo/write after a second turn');
 
-// "Build in Multi" writes no checklist at all: the workers own the work, and a
-// list in this conversation would describe work nobody here is doing.
-const multiTodoSession = makeSession(captured, 's-build-multi-todos');
-const multiTodoAgent = makeAgent(multiTodoSession);
-captured.agents.set('s-build-multi-todos', multiTodoAgent);
-eq((await callRoute(buildRoute, { body: {
-	sessionId: 's-build-multi-todos',
-	choice: 'multi',
-	todos: [{ id: 'a', content: 'delegate this', status: 'pending' }]
-} })).status, 200, 'a multi build carrying a checklist is accepted');
-eq(multiTodoAgent.steered.length, 1, 'the multi click still steers its one message');
-await enterStep(multiTodoAgent, 1);
-same(multiTodoSession.appended, [{ type: 'turn/start', data: { turn: 1 } }],
-	'a multi build writes NO todo/write, not even inside the turn: this conversation gets no dock');
-
-// Two clicks before that step runs replace each other: one entry per session, so
-// a default build can never stack two lists.
-const twiceSession = makeSession(captured, 's-build-twice');
-const twiceAgent = makeAgent(twiceSession);
-captured.agents.set('s-build-twice', twiceAgent);
-await callRoute(buildRoute, { body: { sessionId: 's-build-twice', choice: 'default', todos: [{ id: 'a', content: 'first', status: 'pending' }] } });
-await callRoute(buildRoute, { body: { sessionId: 's-build-twice', choice: 'default', todos: [{ id: 'b', content: 'second', status: 'pending' }] } });
-await enterStep(twiceAgent, 1);
-await enterStep(twiceAgent, 2);
-eq(twiceSession.appended.filter((event) => event.type === 'todo/write').length, 1,
-	'two clicks before the step runs write ONE list, never two');
-same(twiceSession.appended.find((event) => event.type === 'todo/write')?.data?.todos,
-	[{ content: 'second', status: 'pending' }], 'the newer click wins: the staging is overwritten, not appended to');
-
-// A rejected step keeps the staging for the next one, the rule `state.pending` follows (I1).
-const rejectedSession = makeSession(captured, 's-build-rejected');
-const rejectedAgent = makeAgent(rejectedSession);
-captured.agents.set('s-build-rejected', rejectedAgent);
-await callRoute(buildRoute, { body: { sessionId: 's-build-rejected', choice: 'default', todos: [{ id: 'a', content: 'kept', status: 'pending' }] } });
-await preStep({ agent: rejectedAgent, signal: { aborted: false } }, async () => ({ kind: 'reject', reason: 'archived' }));
-same(rejectedSession.appended, [], 'a rejected step writes no checklist');
-await enterStep(rejectedAgent, 1);
-same(rejectedSession.appended.filter((event) => event.type === 'todo/write').map((event) => event.data.todos),
-	[[{ content: 'kept', status: 'pending' }]], 'the list survives the rejection and lands in the step that enters');
-
-// Order, so a reintroduced click-time append cannot hide behind the steer: the
-// click leaves the message alone, whichever button was pressed.
+// A click steers and appends nothing, whichever button was pressed.
 for (const choice of ['default', 'multi']) {
 	const orderLog = [];
 	captured.agents.set('s-build-order-' + choice, {
 		session: { id: 's-build-order-' + choice, append: (type) => orderLog.push('append:' + type) },
 		steer: () => orderLog.push('steer')
 	});
-	await callRoute(buildRoute, { body: { sessionId: 's-build-order-' + choice, choice, todos: [{ id: 'a', content: 'step', status: 'pending' }] } });
+	await callRoute(buildRoute, { body: { sessionId: 's-build-order-' + choice, choice } });
 	same(orderLog, ['steer'], 'a ' + choice + ' click steers the message and appends nothing');
 }
-// A build without a checklist writes nothing: a simple plan has none.
-const noTodoSession = makeSession(captured, 's-build-plain');
-captured.agents.set('s-build-plain', makeAgent(noTodoSession));
-eq((await callRoute(buildRoute, { body: { sessionId: 's-build-plain', choice: 'multi' } })).status, 200, 'a build without a checklist is still accepted');
-same(noTodoSession.appended, [], 'and appends no event of its own');
-eq((await callRoute(buildRoute, { body: { sessionId: 's-build-plain', choice: 'multi', todos: [] } })).status, 200, 'an empty array is the same as absent');
-same(noTodoSession.appended, [], 'the empty array writes nothing either');
-// A malformed list is refused before the agent is looked up, so a half-written
-// list can never reach the session.
-for (const [label, todos] of [
-	['not an array', 'nope'],
-	['blank content', [{ content: '   ', status: 'pending' }]],
-	['unknown status', [{ content: 'x', status: 'done' }]],
-	['null item', [null]]
-]) {
-	const refused = await callRoute(buildRoute, { body: { sessionId: 's-build-plain', choice: 'multi', todos } });
-	eq(refused.status, 400, 'a malformed checklist is refused: ' + label);
-	eq(refused.body?.code, 'malformed-todos', 'and names the field: ' + label);
-}
-same(noTodoSession.appended, [], 'no refused build wrote a checklist');
+
+// The board predicate itself: three branches, and the one that was wrong before.
+const regOnly = { tools: { get: (n) => (n === 'team_task_create' ? {} : undefined) } };
+eq(boardOf(regOnly, undefined), false, 'board: no agent (outside a step) means no board');
+eq(boardOf({ get: () => ({ isEnabled: () => true }) }, {}), true, 'board: the switch saying yes is a board');
+eq(boardOf({ get: () => ({ isEnabled: () => false }) }, {}), false, 'board: the switch saying no wins over a registered tool');
+eq(boardOf({ get: () => ({ isEnabled: () => { throw new Error('UNAUTHORIZED'); } }) }, {}), false,
+	'board: a switch that cannot answer reads as no board, never as a crash');
+eq(boardOf(regOnly, {}), true, 'board: with no Team service at all an unconditionally registered tool is the board');
+eq(boardOf({ get: () => undefined, tools: { get: () => undefined } }, {}), false, 'board: no service and no tool means no board');
+
+// The board variant is chosen by the probe, once per click.
+const boardRoutes = makeBuildRoutes({ get: (id) => captured.agents.get(id) }, () => true);
+const boardRoute = boardRoutes.find((route) => route.path === BUILD_PATH);
+const boardSession = makeSession(captured, 's-build-board');
+const boardAgent = makeAgent(boardSession);
+captured.agents.set('s-build-board', boardAgent);
+eq((await callRoute(boardRoute, { body: { sessionId: 's-build-board', choice: 'multi' } })).status, 200, 'the board host accepts the same click');
+eq(boardAgent.steered[0]?.content?.[0]?.text, buildText('multi', true), 'a host with team_task_create gets the board handover');
+ok(String(boardAgent.steered[0]?.content?.[0]?.text ?? '').includes('team_task_create'), '... which names the board');
+ok(!String(boardAgent.steered[0]?.content?.[0]?.text ?? '').includes('as the subagent `todos` argument'), '... and drops the todos-argument half-sentence');
+// 2026-11-29: the board variant keeps the BOARD half-sentence (the board IS the
+// checklist, so the workers are not told to list the same items again) but still
+// ends with the shared reuse note — that part is not about where the list lives.
+ok(!String(boardAgent.steered[0]?.content?.[0]?.text ?? '').includes('write those items as your own todo list'), '... and never asks for a second list beside the board');
+ok(!String(boardAgent.steered[0]?.content?.[0]?.text ?? '').includes('rewrite only its description'), '... and the retired reuse note is gone from the board variant too');
+eq(Buffer.byteLength(String(boardAgent.steered[0]?.content?.[0]?.text ?? ''), 'utf8'), 621, '... and the board message is 621 bytes');
 
 // --- stale notice withdrawal -------------------------------------------------
 // The one switch notice rides the step's own messages, so a switch injects
@@ -1244,7 +1281,7 @@ eq(
 	'dsh-cursor-modes: switched to plan mode',
 	'and carries the one-line summary the GUI can show'
 );
-same(markerIn(landed), [markerText('plan')], 'and the step that landed the switch also carries the new mode marker');
+sameMarker(markerIn(landed), 'plan', 'and the step that landed the switch also carries the new mode marker');
 session.projected.set('turnBoundary', { openTurnStartSeq: null, lastTurn: 1 });
 
 // --- settings namespace + bridge against stub services ----------------------
