@@ -846,6 +846,20 @@ const afterBrief = await preStep({ agent: childAgent, signal: { aborted: false }
 	async () => ({ kind: 'enter', messages: [taskMessage] }));
 eq(Array.isArray(afterBrief?.messages) ? afterBrief.messages.length : 0, 1, 'a second step carries no second brief');
 
+// An INHERITED switch notice wears the same kind+form. It must not count as the
+// brief: a fork inherits the parent's "switched to plan mode" row, and matching on
+// form alone swallowed the brief for good (found on a real child, 2026-11-30).
+const inheritedNoticeSession = makeSession(captured, 's-inherited-notice');
+inheritedNoticeSession.header = { id: 's-inherited-notice', createdAt: 0, isSeeded: true, origin: 'subagent', delegationDepth: 1 };
+inheritedNoticeSession.append('user/message', {
+	content: [{ type: 'text', text: 'The user switched this session to plan mode.' }],
+	source: { kind: 'dsh-cursor-modes', form: 'notice', summary: 'dsh-cursor-modes: switched to plan mode' }
+});
+const inheritedStep = await preStep({ agent: makeAgent(inheritedNoticeSession), signal: { aborted: false } },
+	async () => ({ kind: 'enter', messages: [] }));
+eq(inheritedStep?.messages?.[0]?.source?.summary, '子代理角色简报',
+	'an inherited mode-switch notice does not suppress the brief: the summary is the discriminator');
+
 // A child that inherited nothing gets the shorter wording, not a lie about history.
 const freshChildSession = makeSession(captured, 's-fresh-child');
 freshChildSession.header = { id: 's-fresh-child', createdAt: 0, origin: 'subagent', delegationDepth: 1 };
