@@ -1555,6 +1555,42 @@ eq((await callRoute(noServiceRoutes[1], { body: { patch: {} } })).body?.code, 's
 // The status route still answers: it reports the runtime, not the settings doc.
 eq((await callRoute(noServiceRoutes[2])).body?.ok, true, 'status answers without a settings service');
 
+// --- the bundle patch frees the three preset ids ---------------------------
+// lib/preset-derive.js registers `cordis`, `ptc` and `standard` under the SAME ids
+// the shipped rows use, so those rows must be disabled before it runs. That
+// disable lives in this package's own bundle patch, not in the profile: a bundle
+// patch is applied in `dsh.profile.bundles` order and this package sits after
+// `@deepseek-ai/dsh-web-app`. A fresh profile used to fail to activate at all
+// (Duplicate agent preset) with the fix written only inside the error text.
+const packageDir = dirname(fileURLToPath(import.meta.url));
+const bundlePatchPath = join(packageDir, 'cordis.patch.yml');
+ok(existsSync(bundlePatchPath), 'the package ships a bundle patch at cordis.patch.yml');
+const YAML = (await import('js-yaml')).default;
+const bundlePatch = YAML.load(readFileSync(bundlePatchPath, 'utf8'));
+ok(Array.isArray(bundlePatch), 'the bundle patch parses as a top-level entry list');
+
+// Every id this module derives must have its shipped row disabled here, or the
+// registration throws. Read from PRESETS so a new preset cannot be added without
+// its stub: an id in that list with no row here is exactly the failure this whole
+// change exists to prevent.
+const { PRESETS } = await import('./lib/preset-derive.js');
+for (const id of PRESETS) {
+	const row = bundlePatch.find((entry) => entry?.id === 'preset-' + id);
+	ok(row !== undefined, 'the bundle patch disables the shipped preset-' + id + ' row');
+	eq(row?.disabled, true, 'preset-' + id + ' is disabled: true');
+}
+// `minimal` ships but is not derived, so its row must stay exactly as it ships —
+// disabling it would remove a preset from the roster for no reason.
+ok(!bundlePatch.some((entry) => entry?.id === 'preset-minimal'),
+	'preset-minimal is left alone: it is not derived, so its shipped row stays');
+
+// The mount row itself must survive: the presets being freed does not replace
+// the one insert that puts this plugin in the tree.
+const mount = bundlePatch.find((entry) => Array.isArray(entry?.insert));
+ok(mount !== undefined, 'the bundle patch still inserts the plugin itself');
+eq(mount?.insert?.[0]?.id, 'cursor-modes', 'the inserted row keeps its id');
+eq(mount?.insert?.[0]?.name, 'dsh-cursor-modes', 'and names this package');
+
 // --- summary -----------------------------------------------------------------
 if (realProfile === undefined) delete process.env.USERPROFILE;
 else process.env.USERPROFILE = realProfile;

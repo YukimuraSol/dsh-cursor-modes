@@ -1,6 +1,34 @@
-# dsh-cursor-modes bundle layer: one row mounts the plugin; the profile layer's
-# \`- id: cursor-modes\` override row still supplies the editable \`gate\` config, so the
-# settings card keeps writing into the profile patch.
+# dsh-cursor-modes bundle layer.
+#
+# Two jobs, both of them things a profile must NOT have to write itself:
+#
+# 1. Mount the plugin. The profile layer's `- id: cursor-modes` override row still
+#    supplies the editable `gate` config, so the settings card keeps writing into
+#    the profile patch.
+#
+# 2. Free the three preset ids this plugin claims. lib/preset-derive.js derives
+#    `cordis`, `ptc` and `standard` from the shipped files and registers them under
+#    the same ids the shipped rows use, which is what lets it switch `plan-mode`
+#    off and point `tool-subagent-fork` at this package's provider. Registering an
+#    id that is already taken throws `Duplicate agent preset`, so the shipped rows
+#    have to be disabled first.
+#
+#    They are disabled HERE, in the bundle layer, and not in the profile, because a
+#    bundle patch is applied in `dsh.profile.bundles` order: this package sits after
+#    `@deepseek-ai/dsh-web-app`, so these three rows land after the shipped preset
+#    inserts and find them in the entry map. A profile-level copy of these three
+#    lines (what 4000 and 3080 carried since October) still works and is now
+#    redundant — the same value written twice has no effect. A profile that never
+#    heard of this plugin used to fail to activate; it no longer does.
+#
+#    `minimal` is deliberately absent: PRESETS does not derive it, so its shipped
+#    row stays exactly as it ships.
 - insert:
     - id: cursor-modes
       name: 'dsh-cursor-modes'
+- id: preset-cordis
+  disabled: true
+- id: preset-ptc
+  disabled: true
+- id: preset-standard
+  disabled: true
