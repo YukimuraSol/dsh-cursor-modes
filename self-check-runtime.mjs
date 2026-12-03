@@ -32,6 +32,7 @@ import { withTeamTails } from './lib/multi-prompt.js';
 import { boardOf } from './lib/board.js';
 import { MODE_EVENT, MODE_KEY, MODE_RECORD, PLAN_DOC_RECORD, setModeEventAppend } from './lib/projection.js';
 import { MODE_RULES, UI_BLOCK_SENTENCE, UI_BLOCK_SENTENCE_WITHOUT_TOOL } from './lib/prompts.js';
+import * as planModule from './lib/plan.js';
 // The expected marker text is built by the SHIPPED function, not re-spelled here:
 // the marker now carries a mode note, and a copy in this file would drift from it.
 import { modeMarkerText } from './lib/state.js';
@@ -384,6 +385,7 @@ function makeApplySettings() {
 const applySettings = makeApplySettings();
 const { ctx, captured, logged, host } = makeContext(applySettings.service);
 const { apply } = await import('./lib/index.js');
+ok(Object.hasOwn(planModule, 'dispatchedPlanBlock'), 'plan.js exports dispatchedPlanBlock');
 const forkSurface = await import('./lib/fork-surface.js');
 const savedArgv = process.argv.slice();
 if (typeof hostBin === 'string') process.argv = ['node', hostBin, 'web'];

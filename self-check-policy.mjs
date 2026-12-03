@@ -908,6 +908,29 @@ const body = (value) => Buffer.from(JSON.stringify(value), 'utf8');
 	ok(String(gate('str_replace_editor', { command: 'create', path: sourceFile })).includes('str_replace_editor'),
 		'str_replace_editor create is refused and named');
 
+	// 9b. a dispatched plan is closed in every mode. Only its stamp is consulted.
+	const sealedGate = (name, args) => plan.dispatchedPlanBlock({ name, arguments: args });
+	const sealed = join(home, 'sealed.plan.md');
+	const sealedText = "---\nname: sealed\ndispatched: '2026-12-03T09:15:36.695Z'\n---\n\n# Sealed\n";
+	writeFileSync(sealed, sealedText);
+	for (const [tool, args] of [
+		['write', { file_path: sealed, content: 'changed' }],
+		['edit', { file_path: sealed, old_string: 'Sealed', new_string: 'Changed' }],
+		['str_replace_editor', { command: 'create', path: sealed, file_text: 'changed' }]
+	]) {
+		const reason = sealedGate(tool, args);
+		ok(typeof reason === 'string' && reason.includes(sealed) && reason.includes('dispatched'),
+			tool + ' is refused for a dispatched plan, with its path and reason');
+	}
+	writeFileSync(sealed, sealedText.replace("dispatched: '2026-12-03T09:15:36.695Z'\n", ''));
+	ok(sealedGate('write', { file_path: sealed, content: 'changed' }) === undefined,
+		'removing the dispatched line reopens the plan');
+	writeFileSync(sealed, sealedText.replace('2026-12-03T09:15:36.695Z', 'not-a-time'));
+	ok(sealedGate('write', { file_path: sealed, content: 'changed' }) === undefined,
+		'an invalid dispatched value is treated as undispatched');
+	ok(sealedGate('write', { file_path: join(home, 'missing.plan.md'), content: 'new' }) === undefined,
+		'a plan file that does not exist yet is writable');
+
 	if (previousHome === undefined) delete process.env.DSH_HOME;
 	else process.env.DSH_HOME = previousHome;
 	rmSync(home, { recursive: true, force: true });
