@@ -195,9 +195,9 @@ ok(ENTRY_FREE.includes('Everything else stays read-only.'), 'the swapped section
 // of its own ("the foreground does three things"), and a whole-constant count
 // would read that list as extra plan entries.
 const PLAN_SECTION = E.slice(E.indexOf('## 当模式为 plan 时'), E.indexOf('## 当模式为 multitask 时'));
-eq((PLAN_SECTION.match(/^\d+\. /gm) ?? []).length, 11, 'the entry set has its eleven numbered items');
-eq((E.match(/^\d+\. /gm) ?? []).length, 15, 'and the multitask section contributes exactly its four (11 + 4)');
-for (let n = 1; n <= 11; n++) ok(E.includes('\n' + n + '. '), 'entry item ' + n + ' is present');
+eq((PLAN_SECTION.match(/^\d+\. /gm) ?? []).length, 12, 'the entry set has its twelve numbered items');
+eq((E.match(/^\d+\. /gm) ?? []).length, 16, 'and the multitask section contributes exactly its four (12 + 4)');
+for (let n = 1; n <= 12; n++) ok(E.includes('\n' + n + '. '), 'entry item ' + n + ' is present');
 ok(E.includes('calling the create_plan tool'), 'entry names create_plan as how a plan is presented');
 ok(E.includes('ask_user_question tool'), 'entry routes every question through ask_user_question');
 ok(E.includes('via the subagent tool'), 'entry names this harness\'s subagent tool, not "the task tool"');
@@ -321,7 +321,7 @@ ok(!D.includes(CHECKLIST_HEADING), 'nor is the checklist heading');
 // These lines assert the sketch's anchors, and that the retired hard rules did
 // not creep back in: absence is asserted, not merely left unasserted.
 const SHAPE_OPEN = 'Plan shape, roughly:';
-const SHAPE_CLOSE = 'calling the tool again creates a second file.';
+const SHAPE_CLOSE = 'calling the tool again creates a second file. A dispatched plan is closed: see item 12.';
 eq(count(E, SHAPE_OPEN), 1, 'the plan shape is sketched once');
 eq(count(E, SHAPE_CLOSE), 1, 'and closed once');
 const SHAPE_AT = E.indexOf(SHAPE_OPEN);
@@ -385,8 +385,21 @@ ok(DOC.includes('not a separate argument to the tool'), 'and the shape sentence 
 ok(!DOC.includes('the card renders as 执行清单'), 'the card no longer prints the checklist: the body carries it');
 ok(!E.includes(CHECKLIST_HEADING), 'the prompt never asks for an execution checklist inside the body');
 // Revision stays a file edit, not a second plan.
-ok(DOC.includes('To change the plan later, read and edit the file itself'), 'the sketch sends a revision to the file in place');
+ok(DOC.includes('To change a plan that has not been dispatched yet, read and edit the file itself'), 'the sketch sends a revision to the file in place, and only to an undispatched plan');
 ok(DOC.includes('calling the tool again creates a second file'), 'the sketch says a second call makes a second file');
+// A dispatched plan is closed: the rule and the reason that makes it credible.
+// The reason is what keeps a later edit from turning the ban into a slogan the
+// model talks itself out of, so both halves are asserted separately (2026-12-03).
+ok(E.includes('A plan file whose frontmatter carries a dispatched stamp is closed'),
+	'entry forbids editing a dispatched plan');
+ok(E.includes('Dispatched for good and the two Build buttons never come back'),
+	'and gives the reason: the card stays Dispatched and the buttons never return');
+ok(E.includes('call create_plan again, and the new file gets its own card and its own buttons'),
+	'and names the way out: a new plan is a new file');
+ok(E.includes('unless that plan is already dispatched'),
+	'the re-display fallback is scoped to undispatched plans');
+ok(DOC.includes('A dispatched plan is closed: see item 12'),
+	'the shape paragraph points at item 12 instead of quietly contradicting it');
 ok(!E.includes(tick('[backend/src/foo.ts](backend/src/foo.ts)')), 'the markdown-link example left with the fixed spec');
 // The three optional trailing markers (不做/复用/前提) were part of the fixed
 // form and left with it; the sketch carries no replacement for them.
@@ -564,13 +577,14 @@ eq(promptsSource.split('spawn_teammate').length - 1, 0, 'prompts.js never names 
 
 // --- the byte budget, both variants -------------------------------------------
 // The literal as written in prompts.js (the ui-block placeholder left
-// unexpanded) is what the plan's code block measures: 11,515 bytes without the
-// board sentence; spliced, 11,669. The multitask section is 5,763 / 5,917
+// unexpanded) is what the plan's code block measures: 12,331 bytes without the
+// board sentence; spliced, 12,485 (2026-12-03: +816 for the dispatched-plan rule).
+// The multitask section is 5,763 / 5,917
 // (2026-11-30: -2,463 of retire-work removed, +1,155 of fork-first text).
 const literal = RULES.replace(prompts.UI_BLOCK_SENTENCE, '${UI_BLOCK_SENTENCE}');
 const literalTeam = RULES_TEAM.replace(prompts.UI_BLOCK_SENTENCE, '${UI_BLOCK_SENTENCE}');
-eq(Buffer.byteLength(literal, 'utf8'), 11515, 'the constant is 11,515 bytes: no board sentence baked in');
-eq(Buffer.byteLength(literalTeam, 'utf8'), 11669, 'the spliced text is 11,669 bytes');
+eq(Buffer.byteLength(literal, 'utf8'), 12331, 'the constant is 12,331 bytes: no board sentence baked in');
+eq(Buffer.byteLength(literalTeam, 'utf8'), 12485, 'the spliced text is 12,485 bytes');
 eq(Buffer.byteLength(BASE + MULTI_END, 'utf8'), 5763, 'the multitask section is 5,763 bytes of the constant');
 eq(Buffer.byteLength(TEAM + MULTI_END, 'utf8'), 5917, 'and 5,917 bytes spliced');
 eq(count(literal, '${UI_BLOCK_SENTENCE}'), 1, 'exactly one substitution point is left in the literal');

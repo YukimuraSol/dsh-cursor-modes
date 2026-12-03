@@ -924,10 +924,10 @@ installed.team_task_create = false;
 installed.create_ui_block = true;
 // The byte baselines the plan and the lead pin, on the literal as written.
 const PH = '$' + '{UI_BLOCK_SENTENCE}';
-eq(Buffer.byteLength(MODE_RULES.replace(UI_BLOCK_SENTENCE, PH), 'utf8'), 11515,
-	'(d) the constant is 11,515 bytes: the board sentence is not baked in');
-eq(Buffer.byteLength(teamText.replace(UI_BLOCK_SENTENCE, PH), 'utf8'), 11669,
-	'(d) the spliced text is 11,669 bytes');
+eq(Buffer.byteLength(MODE_RULES.replace(UI_BLOCK_SENTENCE, PH), 'utf8'), 12331,
+	'(d) the constant is 12,331 bytes: the board sentence is not baked in');
+eq(Buffer.byteLength(teamText.replace(UI_BLOCK_SENTENCE, PH), 'utf8'), 12485,
+	'(d) the spliced text is 12,485 bytes');
 // And the whole prompts.js stays free of the retired tool name, so an old tail
 // cannot come back through the constant instead of the splice.
 const promptsSource = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'lib', 'prompts.js'), 'utf8');
