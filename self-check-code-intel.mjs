@@ -3,7 +3,7 @@
 // and #3 incremental SQLite FTS5 codebase_search inside dsh-cursor-modes.
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, unlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -123,6 +123,38 @@ try {
 	unlinkSync(helperFile);
 	const sDel = await searchCodebase(workDir, 'element picker overlay', { cacheDir });
 	check(sDel.updatedFiles === 1 && sDel.results.length === 0, 'deleted file pruned from FTS5 index');
+
+	// 6. Directory skip rules: in a plain project `logs/`/`sessions/`/`profiles/` are
+	//    ordinary source dirs and must be indexed; only a DSH_HOME root drops them.
+	//    (2026-12-06: skipping them by name alone made such code silently unfindable.)
+	const skipRoot = mkdtempSync(join(tmpdir(), 'dsh-ci-skip-'));
+	const skipCache = mkdtempSync(join(tmpdir(), 'dsh-ci-skip-cache-'));
+	const savedHome = process.env.DSH_HOME;
+	try {
+		for (const d of ['logs', 'sessions', 'profiles', 'packages/logs', 'src', 'node_modules']) {
+			mkdirSync(join(skipRoot, d), { recursive: true });
+			writeFileSync(join(skipRoot, d, 'thing.js'), 'export function realBusinessLogic() { return 1; }\n', 'utf8');
+		}
+		delete process.env.DSH_HOME;
+		const plain = await searchCodebase(skipRoot, 'realBusinessLogic', { cacheDir: skipCache });
+		const plainPaths = plain.results.map((r) => r.path).sort().join(',');
+		process.env.DSH_HOME = skipRoot;
+		const atHome = await searchCodebase(skipRoot, 'realBusinessLogic', { cacheDir: skipCache });
+		const homePaths = atHome.results.map((r) => r.path);
+		check(
+			plain.indexedFiles === 5
+				&& plainPaths === 'logs/thing.js,packages/logs/thing.js,profiles/thing.js,sessions/thing.js,src/thing.js'
+				&& atHome.indexedFiles === 1
+				&& homePaths.length === 1 && homePaths[0] === 'src/thing.js',
+			'dir skip: logs/sessions/profiles indexed in a plain project, dropped only when the root is DSH_HOME'
+		);
+	} finally {
+		if (savedHome === undefined) delete process.env.DSH_HOME;
+		else process.env.DSH_HOME = savedHome;
+		closeAllCodebaseIndexes();
+		rmSync(skipRoot, { recursive: true, force: true });
+		rmSync(skipCache, { recursive: true, force: true });
+	}
 
 	closeAllCodebaseIndexes();
 	console.log(`self-check-code-intel: ${passed} passed, ${failed} failed`);
