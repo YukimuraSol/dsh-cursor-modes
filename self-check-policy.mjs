@@ -577,14 +577,15 @@ eq(promptsSource.split('spawn_teammate').length - 1, 0, 'prompts.js never names 
 
 // --- the byte budget, both variants -------------------------------------------
 // The literal as written in prompts.js (the ui-block placeholder left
-// unexpanded) is what the plan's code block measures: 12,331 bytes without the
-// board sentence; spliced, 12,485 (2026-12-03: +816 for the dispatched-plan rule).
+// unexpanded) is what the plan's code block measures: 12,607 bytes without the
+// board sentence; spliced, 12,761 (2026-12-03: +816 for the dispatched-plan rule;
+// 2026-12-05: +276 for plan-mode stop-exploring, single-approach, and reuse hints).
 // The multitask section is 5,763 / 5,917
 // (2026-11-30: -2,463 of retire-work removed, +1,155 of fork-first text).
 const literal = RULES.replace(prompts.UI_BLOCK_SENTENCE, '${UI_BLOCK_SENTENCE}');
 const literalTeam = RULES_TEAM.replace(prompts.UI_BLOCK_SENTENCE, '${UI_BLOCK_SENTENCE}');
-eq(Buffer.byteLength(literal, 'utf8'), 12331, 'the constant is 12,331 bytes: no board sentence baked in');
-eq(Buffer.byteLength(literalTeam, 'utf8'), 12485, 'the spliced text is 12,485 bytes');
+eq(Buffer.byteLength(literal, 'utf8'), 12607, 'the constant is 12,607 bytes: no board sentence baked in');
+eq(Buffer.byteLength(literalTeam, 'utf8'), 12761, 'the spliced text is 12,761 bytes');
 eq(Buffer.byteLength(BASE + MULTI_END, 'utf8'), 5763, 'the multitask section is 5,763 bytes of the constant');
 eq(Buffer.byteLength(TEAM + MULTI_END, 'utf8'), 5917, 'and 5,917 bytes spliced');
 eq(count(literal, '${UI_BLOCK_SENTENCE}'), 1, 'exactly one substitution point is left in the literal');

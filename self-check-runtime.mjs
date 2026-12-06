@@ -413,8 +413,10 @@ same(captured.injects, [
 	// without llm must not cost the other two).
 	['tools'],
 	['tools', 'llm'],
-	['tools', 'sessionProjections']
-], 'the eight inject groups are exactly the documented ones');
+	['tools', 'sessionProjections'],
+	// 2026-12-05: scoped tool-description shadows
+	['tools', 'agents', 'agentPresets']
+], 'the nine inject groups are exactly the documented ones');
 same(captured.injectedWith, ['subagents'], 'the fork provider owns the first inject: the presets it feeds are derived straight after');
 same(captured.injects[1], ['llm', 'systemPrompt', 'sessionProjections', 'tools'], 'the mode wiring keeps its own group right behind it');
 ok(!captured.injects[1].includes('subagents'), 'the mode wiring itself never requires the subagent service');
@@ -521,12 +523,14 @@ same(
 );
 
 const sectionOf = (name) => captured.sections.find((entry) => entry.name === name);
+const workstyleSection = sectionOf('cursorModes:workstyle');
 const planSection = sectionOf('cursorPlan:policy');
 const multiSection = sectionOf('mode:policy');
-eq(captured.sections.length, 2, 'exactly two policy sections register (one per mode owner)');
+eq(captured.sections.length, 3, 'three sections register (workstyle 500 + mode:policy 501 + cursorPlan:policy 502)');
+eq(workstyleSection?.order, 500, 'cursorModes:workstyle sits at 500');
 eq(multiSection?.order, 501, 'mode:policy sits at 501');
-eq(planSection?.order, 502, 'cursorPlan:policy sits at 502, past plan:policy (500) and before team:policy (600)');
-ok(501 < 502 && 502 < 600, 'the two orders bracket the official plan section without colliding');
+eq(planSection?.order, 502, 'cursorPlan:policy sits at 502, past workstyle (500) and before team:policy (600)');
+ok(500 < 501 && 501 < 502 && 502 < 600, 'the three orders sit cleanly before team:policy (600)');
 
 // 2026-10-23: both mode commands were deleted. The mode control's bridge plus
 // agent/pre-step is the only way in, so a command appearing here again is the
@@ -551,15 +555,18 @@ eq(toolOf('request_more_edits'), undefined, 'the quota request tool is gone with
 // the modes plus the manager's own three.
 const counts = Object.fromEntries([...captured.handlers].map(([key, list]) => [key, list.length]));
 same(Object.keys(counts).sort(), [
+	'agent/created',
+	'agent/disposed',
 	'agent/pre-step',
+	'session/event',
 	'tools/change',
 	'tools/post-execute',
 	'tools/pre-execute'
-], 'exactly four hook keys, no stragglers: ' + show(Object.keys(counts).sort()));
+], 'exactly seven hook keys (modes + manager + tool-shadows): ' + show(Object.keys(counts).sort()));
 eq(counts['agent/pre-step'], 2, 'agent/pre-step: the modes, then the manager');
 eq(counts['tools/post-execute'], 2, 'tools/post-execute: the modes, then the manager');
-eq(counts['tools/change'], 1, 'tools/change: the manager wrap retry only — the todos schema patch is gone');
-eq(counts['agent/created'], undefined, 'no agent/created: the deleted handover was the only one who waited for it');
+eq(counts['tools/change'], 2, 'tools/change: the manager wrap retry + tool-shadows resync');
+eq(counts['agent/created'], 1, 'agent/created: tool-shadows attaches per-agent descriptions');
 ok(counts['agent/inbox/claimed'] === undefined, 'no agent/inbox/claimed: the quota wake observer is gone');
 ok(counts['agent/inbox/inserted'] === undefined, 'no agent/inbox/inserted: the commit lives in agent/pre-step now');
 const preExecute = captured.handlers.get('tools/pre-execute');
@@ -595,7 +602,7 @@ async function switchTo(targetAgent, target, message = { role: 'user', source: {
 	return preStep({ agent: targetAgent, signal: { aborted: false } }, async () => ({ kind: 'allow', messages: [message] }));
 }
 
-eq(captured.effects, 2, 'both bridge groups mount through effect()');
+eq(captured.effects, 3, 'both bridge groups + tool-shadows mount through effect()');
 eq(captured.routes.length, 9, 'nine HTTP routes register (build + plan-state + 4 switch + 3 settings card)');
 ok(captured.routes.every((route) => route.kind === 'exact'), 'exact paths only');
 ok(captured.routes.every((route) => String(route.path).startsWith('/api/dsh-cursor-modes/')), 'every route is under the merged prefix');
@@ -789,7 +796,7 @@ switchSession.append(MODE_EVENT, { mode: 'plan' });
 const bytesInPlan = planSection.text({ agent: switchAgent });
 await switchTo(switchAgent, 'multi');
 eq(planSection.text({ agent: switchAgent }), bytesInPlan, '(f) switching plan -> multitask leaves the section byte-identical');
-eq(captured.sections.length, 2, '(f) the switch registered no section: the section registry is untouched');
+eq(captured.sections.length, 3, '(f) the switch registered no section: the section registry is untouched');
 
 // (g) one round, several steps -> exactly ONE marker in the whole round. This is
 //     the case the prefix match above is for: with the old anchored pattern the
@@ -926,10 +933,10 @@ installed.team_task_create = false;
 installed.create_ui_block = true;
 // The byte baselines the plan and the lead pin, on the literal as written.
 const PH = '$' + '{UI_BLOCK_SENTENCE}';
-eq(Buffer.byteLength(MODE_RULES.replace(UI_BLOCK_SENTENCE, PH), 'utf8'), 12331,
-	'(d) the constant is 12,331 bytes: the board sentence is not baked in');
-eq(Buffer.byteLength(teamText.replace(UI_BLOCK_SENTENCE, PH), 'utf8'), 12485,
-	'(d) the spliced text is 12,485 bytes');
+eq(Buffer.byteLength(MODE_RULES.replace(UI_BLOCK_SENTENCE, PH), 'utf8'), 12607,
+	'(d) the constant is 12,607 bytes: the board sentence is not baked in');
+eq(Buffer.byteLength(teamText.replace(UI_BLOCK_SENTENCE, PH), 'utf8'), 12761,
+	'(d) the spliced text is 12,761 bytes');
 // And the whole prompts.js stays free of the retired tool name, so an old tail
 // cannot come back through the constant instead of the splice.
 const promptsSource = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'lib', 'prompts.js'), 'utf8');

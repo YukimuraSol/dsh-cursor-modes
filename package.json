@@ -12,6 +12,7 @@
 	"exports": {
 		".": "./lib/index.js",
 		"./client": "./lib/client.js",
+		"./compaction": "./lib/compaction.js",
 		"./package.json": "./package.json"
 	},
 	"files": [
@@ -37,6 +38,9 @@
 		"lib/subagent-brief.js",
 		"lib/preset-derive.js",
 		"lib/fork-surface.js",
+		"lib/workstyle.js",
+		"lib/tool-shadows.js",
+		"lib/compaction.js",
 		"lib/subagent-manager.js",
 		"lib/layout.js",
 		"lib/guards.js",

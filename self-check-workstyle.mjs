@@ -1,0 +1,110 @@
+#!/usr/bin/env node
+// self-check-workstyle.mjs — verifies workstyle ordering & content,
+// hybrid tool-shadows strategy, and 9-section compaction helpers + preset-derive hook.
+
+import assert from 'node:assert/strict';
+import {
+	WORKSTYLE_ORDER,
+	WORKSTYLE_PROMPT,
+	WORKSTYLE_SECTION_NAME,
+	wireWorkstyle
+} from './lib/workstyle.js';
+import { TOOL_DESCRIPTION_BUILDERS } from './lib/tool-shadows.js';
+import {
+	COMPACTION_INSTRUCTION,
+	createCursorModesCompactionEngineClass,
+	extractSummaryBlocks,
+	isCompactionDisabled,
+	replaceTrailingCompactionInstruction
+} from './lib/compaction.js';
+
+let passed = 0;
+let failed = 0;
+function check(cond, name) {
+	if (cond) {
+		passed++;
+	} else {
+		failed++;
+		console.error('FAIL:', name);
+	}
+}
+
+// 1. workstyle section ordering & scoping
+check(WORKSTYLE_SECTION_NAME === 'cursorModes:workstyle', 'workstyle section name');
+check(WORKSTYLE_ORDER === 500, 'workstyle order is 500 (before mode:policy 501 & cursorPlan:policy 502)');
+check(WORKSTYLE_PROMPT.includes('主代理') && WORKSTYLE_PROMPT.includes('子代理（worker）'), 'workstyle distinguishes main vs subagent');
+check(WORKSTYLE_PROMPT.includes('Promise.all'), 'workstyle mentions PTC Promise.all batching');
+check(!/\$HOME|won't|cannot|refuse/i.test(WORKSTYLE_PROMPT), 'workstyle contains no refusal boilerplate');
+
+let registeredSection = null;
+wireWorkstyle({
+	systemPrompt: {
+		section(arg) {
+			registeredSection = arg;
+			return () => {};
+		}
+	}
+});
+check(registeredSection?.name === WORKSTYLE_SECTION_NAME && registeredSection?.order === 500, 'wireWorkstyle registers at order 500');
+check(registeredSection?.interpolate === false, 'wireWorkstyle disables template interpolation');
+
+// 2. tool-shadows hybrid strategy
+const expectedTools = ['read', 'write', 'edit', 'todo_write', 'ask_user_question', 'web_fetch', 'web_search', 'bash', 'pwsh'];
+for (const name of expectedTools) {
+	check(typeof TOOL_DESCRIPTION_BUILDERS[name] === 'function', `builder exists for ${name}`);
+}
+check(!Object.hasOwn(TOOL_DESCRIPTION_BUILDERS, 'glob'), 'glob is NOT shadowed');
+check(!Object.hasOwn(TOOL_DESCRIPTION_BUILDERS, 'grep'), 'grep is NOT shadowed');
+check(!Object.hasOwn(TOOL_DESCRIPTION_BUILDERS, 'subagent'), 'subagent is NOT shadowed');
+check(!Object.hasOwn(TOOL_DESCRIPTION_BUILDERS, 'subagent_fork'), 'subagent_fork is NOT shadowed');
+
+const pwshOut = TOOL_DESCRIPTION_BUILDERS.pwsh({ description: 'NATIVE_PWSH_SANDBOX_CONTRACT' });
+check(pwshOut.startsWith('NATIVE_PWSH_SANDBOX_CONTRACT\n\n'), 'pwsh preserves native description prefix');
+check(pwshOut.includes('Promise.all') && pwshOut.includes('setTimeout'), 'pwsh appends PTC & no-sleep guidance');
+
+const bashOut = TOOL_DESCRIPTION_BUILDERS.bash({ description: 'NATIVE_BASH_SANDBOX_CONTRACT' });
+check(bashOut.startsWith('NATIVE_BASH_SANDBOX_CONTRACT\n\n'), 'bash preserves native description prefix');
+
+// 3. compaction helpers
+check(isCompactionDisabled({}, {}) === false, 'compaction enabled by default');
+check(isCompactionDisabled({}, { DSH_CURSOR_MODES_DISABLE_COMPACTION: '1' }) === true, 'compaction disabled via env=1');
+check(isCompactionDisabled({}, { DSH_CURSOR_MODES_DISABLE_COMPACTION: 'false' }) === false, 'compaction not disabled via env=false');
+check(isCompactionDisabled({ enabled: false }, {}) === true, 'compaction disabled via config.enabled=false');
+
+const m0 = { role: 'system', content: [{ type: 'text', text: 'sys' }] };
+const m1 = { role: 'assistant', content: [{ type: 'text', text: 'hi' }] };
+const m2 = { role: 'user', content: [{ type: 'text', text: 'old compact directive' }] };
+const swapped = replaceTrailingCompactionInstruction([m0, m1, m2]);
+check(swapped[0] === m0 && swapped[1] === m1, 'replaceTrailingCompactionInstruction preserves prefix object identity');
+check(swapped[2] !== m2 && swapped[2].content[0].text === COMPACTION_INSTRUCTION, 'trailing user message replaced');
+
+const extracted = extractSummaryBlocks([
+	{ type: 'text', text: '<analysis>scratch</analysis>\n<summary>\n1. Primary Request and Intent: test\n</summary>' }
+]);
+check(extracted.length === 1 && extracted[0].text === '1. Primary Request and Intent: test', 'extractSummaryBlocks strips analysis and unwraps summary');
+
+// 4. subclassing BasicCompactionEngine
+class FakeBase {
+	constructor(ctx) { this.ctx = ctx; }
+	async summarize(input) {
+		const res = await this.ctx.llm.stream({ messages: input.messages });
+		return { summary: res };
+	}
+}
+const Derived = createCursorModesCompactionEngineClass(FakeBase);
+let captured = null;
+const inst = new Derived({
+	llm: {
+		async stream(opts) {
+			captured = opts.messages;
+			return [{ type: 'text', text: '<analysis>x</analysis><summary>clean</summary>' }];
+		}
+	}
+});
+const out = await inst.summarize({ messages: [m0, m1, m2] });
+check(captured[0] === m0 && captured[1] === m1, 'subclass stream keeps prefix references');
+check(captured[2].content[0].text === COMPACTION_INSTRUCTION, 'subclass stream swaps trailing directive');
+check(out.summary[0].text === 'clean', 'subclass summarize unwraps clean summary');
+
+console.log(`self-check-workstyle: ${passed} passed, ${failed} failed`);
+assert.equal(failed, 0);
