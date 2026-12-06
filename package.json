@@ -1,6 +1,6 @@
 {
 	"name": "dsh-cursor-modes",
-	"version": "0.5.7",
+	"version": "0.6.0",
 	"private": false,
 	"description": "Cursor-style modes for the Harness web UI: plan mode, multitask delegation, the create_plan tool and the delegation gate. Since 0.4.0 it also ships the subagent manager (archive, list_running_agent, model policy, rename_subagent). Its `todos` handover - a patched `todos` parameter on `subagent`/`subagent_fork` - was deleted in 0.5.3 (2026-11-29): the official tool has no such parameter, so the checklist now travels in the prompt and in the mode marker instead.",
 	"repository": "https://github.com/YukimuraSol/dsh-cursor-modes.git",

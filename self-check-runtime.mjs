@@ -404,6 +404,7 @@ same(captured.injects, [
 	// so it claims the first inject group. A host without the subagent service
 	// simply never fires that callback.
 	['subagents'],
+	['workingDirectory'],
 	['llm', 'systemPrompt', 'sessionProjections', 'tools'],
 	['settings'],
 	['webServer', 'agents'],
@@ -416,10 +417,10 @@ same(captured.injects, [
 	['tools', 'sessionProjections'],
 	// 2026-12-05: scoped tool-description shadows
 	['tools', 'agents', 'agentPresets']
-], 'the nine inject groups are exactly the documented ones');
+], 'the ten inject groups are exactly the documented ones');
 same(captured.injectedWith, ['subagents'], 'the fork provider owns the first inject: the presets it feeds are derived straight after');
-same(captured.injects[1], ['llm', 'systemPrompt', 'sessionProjections', 'tools'], 'the mode wiring keeps its own group right behind it');
-ok(!captured.injects[1].includes('subagents'), 'the mode wiring itself never requires the subagent service');
+same(captured.injects[2], ['llm', 'systemPrompt', 'sessionProjections', 'tools'], 'the mode wiring keeps its own group behind workingDirectory');
+ok(!captured.injects[2].includes('subagents'), 'the mode wiring itself never requires the subagent service');
 
 // The provider the presets point at, read back off the stub registry.
 const forkProvider = host.subagents.getProvider('fork-surface');
@@ -537,10 +538,10 @@ ok(500 < 501 && 501 < 502 && 502 < 600, 'the three orders sit cleanly before tea
 // regression this pins.
 eq(captured.commands.length, 0, 'no mode command registers at all');
 
-eq(captured.tools.length, 3, 'three tools register synchronously: create_plan plus the merged manager\'s two');
+eq(captured.tools.length, 5, 'five tools register synchronously: create_plan, read_lints, codebase_search, and the merged manager\'s two');
 const toolOf = (name) => captured.tools.find((entry) => entry.name === name);
 const planTool = toolOf('create_plan');
-same(captured.tools.map((entry) => entry.name).sort(), ['create_plan', 'list_running_agent', 'subagent_archive'],
+same(captured.tools.map((entry) => entry.name).sort(), ['codebase_search', 'create_plan', 'list_running_agent', 'read_lints', 'subagent_archive'],
 	'the model-facing tools this package owns, the merged manager included');
 eq(toolOf('request_more_edits'), undefined, 'the quota request tool is gone with the quota mechanism (2026-11-16)');
 
@@ -602,7 +603,7 @@ async function switchTo(targetAgent, target, message = { role: 'user', source: {
 	return preStep({ agent: targetAgent, signal: { aborted: false } }, async () => ({ kind: 'allow', messages: [message] }));
 }
 
-eq(captured.effects, 3, 'both bridge groups + tool-shadows mount through effect()');
+eq(captured.effects, 4, 'both bridge groups, tool-shadows, and codebase-index cleanup mount through effect()');
 eq(captured.routes.length, 9, 'nine HTTP routes register (build + plan-state + 4 switch + 3 settings card)');
 ok(captured.routes.every((route) => route.kind === 'exact'), 'exact paths only');
 ok(captured.routes.every((route) => String(route.path).startsWith('/api/dsh-cursor-modes/')), 'every route is under the merged prefix');
