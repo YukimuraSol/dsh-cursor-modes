@@ -40,6 +40,8 @@
 		"lib/fork-surface.js",
 		"lib/workstyle.js",
 		"lib/tool-shadows.js",
+		"lib/diagnostics.js",
+		"lib/codebase-index.js",
 		"lib/compaction.js",
 		"lib/subagent-manager.js",
 		"lib/layout.js",
@@ -61,7 +63,9 @@
 		"self-check-archive.mjs",
 		"self-check-model.mjs",
 		"self-check-list.mjs",
-		"self-check-names.mjs"
+		"self-check-names.mjs",
+		"self-check-workstyle.mjs",
+		"self-check-code-intel.mjs"
 	],
 	"dsh": {
 		"bundle": {
