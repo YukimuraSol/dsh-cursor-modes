@@ -32,7 +32,11 @@ function check(cond, name) {
 // 1. workstyle section ordering & scoping
 check(WORKSTYLE_SECTION_NAME === 'cursorModes:workstyle', 'workstyle section name');
 check(WORKSTYLE_ORDER === 500, 'workstyle order is 500 (before mode:policy 501 & cursorPlan:policy 502)');
-check(WORKSTYLE_PROMPT.includes('主代理') && WORKSTYLE_PROMPT.includes('子代理（worker）'), 'workstyle distinguishes main vs subagent');
+check(
+	WORKSTYLE_PROMPT.includes('在工作时请严格遵循以下原则：')
+		&& !WORKSTYLE_PROMPT.includes('仅适用于允许动手的上下文'),
+	'workstyle uses universal opening without mode-exemption preamble'
+);
 check(WORKSTYLE_PROMPT.includes('Promise.all'), 'workstyle mentions PTC Promise.all batching');
 check(WORKSTYLE_PROMPT.includes('最大化并行调用'), 'workstyle includes section 4 parallel calls');
 check(WORKSTYLE_PROMPT.includes('todo_write') && WORKSTYLE_PROMPT.includes('多步任务先建 Todo'), 'workstyle encourages todo_write for multi-step tasks');
