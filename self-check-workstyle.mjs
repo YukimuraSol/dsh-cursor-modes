@@ -271,8 +271,9 @@ const agentMsgNotice = subagentWorkstyleNotice({
 });
 check(
 	agentMsgNotice?.source?.summary === SUBAGENT_WORKSTYLE_SUMMARY
+		&& agentMsgNotice?.source?.form === undefined
 		&& agentMsgNotice?.content?.[0]?.text === SUBAGENT_WORKSTYLE_LINE,
-	'subagentWorkstyleNotice fires on send_message (agent-message)'
+	'subagentWorkstyleNotice fires on send_message (agent-message) without duplicate notice form'
 );
 check(
 	subagentWorkstyleNotice({
