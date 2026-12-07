@@ -9,6 +9,11 @@ import {
 	WORKSTYLE_SECTION_NAME,
 	wireWorkstyle
 } from './lib/workstyle.js';
+import {
+	TODO_REMIND_INTERVAL,
+	attachTodoReminder,
+	resetTodoReminderState
+} from './lib/todo-reminder.js';
 import { TOOL_DESCRIPTION_BUILDERS } from './lib/tool-shadows.js';
 import {
 	COMPACTION_INSTRUCTION,
@@ -123,6 +128,69 @@ const out = await inst.summarize({ messages: [m0, m1, m2] });
 check(captured[0] === m0 && captured[1] === m1, 'subclass stream keeps prefix references');
 check(captured[2].content[0].text === COMPACTION_INSTRUCTION, 'subclass stream swaps trailing directive');
 check(out.summary[0].text === 'clean', 'subclass summarize unwraps clean summary');
+
+// 5. lightweight mid-turn todo reminder
+resetTodoReminderState();
+const fakeAgent = { session: { id: 'sess-todo-1' } };
+const okResult = { isError: false, content: [{ type: 'text', text: 'ok' }] };
+const accept = { kind: 'accept' };
+
+// No reminder when no todo list has been created
+for (let i = 0; i < TODO_REMIND_INTERVAL + 2; i++) {
+	const d = attachTodoReminder({ name: 'run_code', agent: fakeAgent }, okResult, accept);
+	check(d === accept, `no todo reminder without active todo (step ${i + 1})`);
+}
+
+// Nested todo_write inside run_code starts tracking and does NOT count enclosing run_code
+attachTodoReminder(
+	{
+		name: 'todo_write',
+		parent: { callId: 'rc-0' },
+		agent: fakeAgent,
+		arguments: { todos: [{ id: '1', content: 'step A', status: 'in_progress' }] }
+	},
+	okResult,
+	accept
+);
+check(
+	attachTodoReminder({ name: 'run_code', agent: fakeAgent }, okResult, accept) === accept,
+	'enclosing run_code after nested todo_write does not increment counter'
+);
+
+// Nested sub-calls do not increment; top-level run_code increments 1..7 silently, 8 triggers reminder
+for (let step = 1; step < TODO_REMIND_INTERVAL; step++) {
+	attachTodoReminder({ name: 'read', parent: { callId: `rc-${step}` }, agent: fakeAgent }, okResult, accept);
+	const d = attachTodoReminder({ name: 'run_code', agent: fakeAgent }, okResult, accept);
+	check(d === accept, `no todo reminder before interval (step ${step})`);
+}
+const reminded = attachTodoReminder({ name: 'run_code', agent: fakeAgent }, okResult, accept);
+const remindedText = (reminded?.content ?? []).map((b) => b.text).join('');
+check(
+	remindedText.includes(`距上次更新 todo 已过 ${TODO_REMIND_INTERVAL} 步，请根据任务进度及时同步 to do 状态。`),
+	'todo reminder fires at exact interval with expected wording'
+);
+check(
+	attachTodoReminder({ name: 'run_code', agent: fakeAgent }, okResult, accept) === accept,
+	'todo reminder throttles on step interval+1'
+);
+
+// Completing all todos disables reminders
+attachTodoReminder(
+	{
+		name: 'todo_write',
+		agent: fakeAgent,
+		arguments: { todos: [{ id: '1', content: 'step A', status: 'completed' }] }
+	},
+	okResult,
+	accept
+);
+for (let i = 0; i < TODO_REMIND_INTERVAL + 1; i++) {
+	check(
+		attachTodoReminder({ name: 'run_code', agent: fakeAgent }, okResult, accept) === accept,
+		`no todo reminder after all items completed (step ${i + 1})`
+	);
+}
+resetTodoReminderState();
 
 console.log(`self-check-workstyle: ${passed} passed, ${failed} failed`);
 assert.equal(failed, 0);
