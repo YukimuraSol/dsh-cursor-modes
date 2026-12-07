@@ -11,8 +11,12 @@ import {
 } from './lib/workstyle.js';
 import {
 	TODO_REMIND_INTERVAL,
-	attachTodoReminder,
+	TODO_REMINDER_SOURCE_KIND,
+	appendDecisionMessage,
 	clearTodoReminderSession,
+	consumeTodoReminderMessage,
+	formatTodoReminderText,
+	recordTodoReminderStep,
 	resetTodoReminderState
 } from './lib/todo-reminder.js';
 import {
@@ -135,64 +139,74 @@ check(captured[0] === m0 && captured[1] === m1, 'subclass stream keeps prefix re
 check(captured[2].content[0].text === COMPACTION_INSTRUCTION, 'subclass stream swaps trailing directive');
 check(out.summary[0].text === 'clean', 'subclass summarize unwraps clean summary');
 
-// 5. lightweight mid-turn todo reminder
+// 5. lightweight mid-turn todo reminder (post-execute tracker + pre-step context-injection message)
 resetTodoReminderState();
 const fakeAgent = { session: { id: 'sess-todo-1' } };
 const okResult = { isError: false, content: [{ type: 'text', text: 'ok' }] };
-const accept = { kind: 'accept' };
+const enterDecision = { kind: 'enter', messages: [] };
 
 // No reminder when no todo list has been created
 for (let i = 0; i < TODO_REMIND_INTERVAL + 2; i++) {
-	const d = attachTodoReminder({ name: 'run_code', agent: fakeAgent }, okResult, accept);
-	check(d === accept, `no todo reminder without active todo (step ${i + 1})`);
+	recordTodoReminderStep({ name: 'run_code', agent: fakeAgent }, okResult);
+	check(consumeTodoReminderMessage(fakeAgent, enterDecision) === undefined, `no todo reminder without active todo (step ${i + 1})`);
 }
 
 // Nested todo_write inside run_code starts tracking and does NOT count enclosing run_code
-attachTodoReminder(
+recordTodoReminderStep(
 	{
 		name: 'todo_write',
 		parent: { callId: 'rc-0' },
 		agent: fakeAgent,
 		arguments: { todos: [{ id: '1', content: 'step A', status: 'in_progress' }] }
 	},
-	okResult,
-	accept
+	okResult
 );
+recordTodoReminderStep({ name: 'run_code', agent: fakeAgent }, okResult);
 check(
-	attachTodoReminder({ name: 'run_code', agent: fakeAgent }, okResult, accept) === accept,
+	consumeTodoReminderMessage(fakeAgent, enterDecision) === undefined,
 	'enclosing run_code after nested todo_write does not increment counter'
 );
 
-// Nested sub-calls do not increment; top-level run_code increments 1..7 silently, 8 triggers reminder
+// Nested sub-calls do not increment; top-level run_code increments 1..7 silently, 8 arms pre-step injection
 for (let step = 1; step < TODO_REMIND_INTERVAL; step++) {
-	attachTodoReminder({ name: 'read', parent: { callId: `rc-${step}` }, agent: fakeAgent }, okResult, accept);
-	const d = attachTodoReminder({ name: 'run_code', agent: fakeAgent }, okResult, accept);
-	check(d === accept, `no todo reminder before interval (step ${step})`);
+	recordTodoReminderStep({ name: 'read', parent: { callId: `rc-${step}` }, agent: fakeAgent }, okResult);
+	recordTodoReminderStep({ name: 'run_code', agent: fakeAgent }, okResult);
+	check(consumeTodoReminderMessage(fakeAgent, enterDecision) === undefined, `no todo reminder before interval (step ${step})`);
 }
-const reminded = attachTodoReminder({ name: 'run_code', agent: fakeAgent }, okResult, accept);
-const remindedText = (reminded?.content ?? []).map((b) => b.text).join('');
+recordTodoReminderStep({ name: 'run_code', agent: fakeAgent }, okResult);
+const remindedMsg = consumeTodoReminderMessage(fakeAgent, enterDecision);
+const remindedText = (remindedMsg?.content ?? []).map((b) => b.text).join('');
 check(
-	remindedText.includes(`距上次更新 todo 已过 ${TODO_REMIND_INTERVAL} 步，请根据任务进度及时同步to do状态，并反思当前任务阶段是否存在过度执行/重心聚焦错误的情况`),
+	remindedMsg?.role === 'user'
+		&& remindedMsg?.source?.kind === TODO_REMINDER_SOURCE_KIND
+		&& remindedMsg?.source?.form === undefined,
+	'todo reminder emits standalone user/message with kind=dsh-cursor-modes and no form (renders as 上下文注入 row)'
+);
+check(
+	remindedText === formatTodoReminderText(TODO_REMIND_INTERVAL)
+		&& remindedText.includes('距上次更新 todo 已过 8 步，请根据任务进度及时同步to do状态，并反思当前任务阶段是否存在过度执行/重心聚焦错误的情况'),
 	'todo reminder fires at exact interval with expected wording'
 );
 check(
-	attachTodoReminder({ name: 'run_code', agent: fakeAgent }, okResult, accept) === accept,
-	'todo reminder throttles on step interval+1'
+	consumeTodoReminderMessage(fakeAgent, enterDecision) === undefined,
+	'todo reminder is consumed once and does not repeat on same step'
 );
+const appended = appendDecisionMessage(enterDecision, remindedMsg);
+check(appended.messages.length === 1 && appended.messages[0] === remindedMsg, 'appendDecisionMessage appends reminder cleanly');
 
 // Completing all todos disables reminders
-attachTodoReminder(
+recordTodoReminderStep(
 	{
 		name: 'todo_write',
 		agent: fakeAgent,
 		arguments: { todos: [{ id: '1', content: 'step A', status: 'completed' }] }
 	},
-	okResult,
-	accept
+	okResult
 );
 for (let i = 0; i < TODO_REMIND_INTERVAL + 1; i++) {
+	recordTodoReminderStep({ name: 'run_code', agent: fakeAgent }, okResult);
 	check(
-		attachTodoReminder({ name: 'run_code', agent: fakeAgent }, okResult, accept) === accept,
+		consumeTodoReminderMessage(fakeAgent, enterDecision) === undefined,
 		`no todo reminder after all items completed (step ${i + 1})`
 	);
 }
@@ -201,37 +215,37 @@ for (let i = 0; i < TODO_REMIND_INTERVAL + 1; i++) {
 resetTodoReminderState();
 const mainAg = { session: { id: 'sess-main-1', header: { origin: 'main' } } };
 const childAg = { session: { id: 'sess-sub-1', header: { origin: 'subagent' } } };
-attachTodoReminder(
+recordTodoReminderStep(
 	{ name: 'todo_write', agent: childAg, arguments: { todos: [{ id: '1', content: 'child task', status: 'pending' }] } },
-	okResult,
-	accept
+	okResult
 );
-attachTodoReminder(
+recordTodoReminderStep(
 	{ name: 'todo_write', agent: mainAg, arguments: { todos: [{ id: '1', content: 'main task', status: 'pending' }] } },
-	okResult,
-	accept
+	okResult
 );
 for (let s = 1; s < TODO_REMIND_INTERVAL * 2; s++) {
-	// Main agent runs only 2 steps; must not trigger or affect child agent
 	if (s <= 2) {
-		check(attachTodoReminder({ name: 'run_code', agent: mainAg }, okResult, accept) === accept, `main step ${s} quiet`);
+		recordTodoReminderStep({ name: 'run_code', agent: mainAg }, okResult);
+		check(consumeTodoReminderMessage(mainAg, enterDecision) === undefined, `main step ${s} quiet`);
 	}
-	const res = attachTodoReminder({ name: 'run_code', agent: childAg }, okResult, accept);
-	const txt = (res?.content ?? []).map((b) => b.text).join('');
+	recordTodoReminderStep({ name: 'run_code', agent: childAg }, okResult);
+	const msg = consumeTodoReminderMessage(childAg, enterDecision);
 	if (s === TODO_REMIND_INTERVAL) {
-		check(txt.includes(`距上次更新 todo 已过 ${TODO_REMIND_INTERVAL} 步`), 'child triggers at step 8');
+		check((msg?.content?.[0]?.text ?? '').includes('距上次更新 todo 已过 8 步'), 'child triggers at step 8');
 	} else {
-		check(res === accept, `child quiet at step ${s}`);
+		check(msg === undefined, `child quiet at step ${s}`);
 	}
 }
-const step16 = attachTodoReminder({ name: 'run_code', agent: childAg }, okResult, accept);
+recordTodoReminderStep({ name: 'run_code', agent: childAg }, okResult);
+const step16 = consumeTodoReminderMessage(childAg, enterDecision);
 check(
-	(step16?.content ?? []).map((b) => b.text).join('').includes(`距上次更新 todo 已过 ${TODO_REMIND_INTERVAL * 2} 步，请根据任务进度及时同步to do状态，并反思当前任务阶段是否存在过度执行/重心聚焦错误的情况`),
+	(step16?.content?.[0]?.text ?? '').includes('距上次更新 todo 已过 16 步，请根据任务进度及时同步to do状态，并反思当前任务阶段是否存在过度执行/重心聚焦错误的情况'),
 	'child triggers again at step 16 when todo still pending'
 );
 clearTodoReminderSession('sess-sub-1');
 for (let i = 0; i < TODO_REMIND_INTERVAL + 1; i++) {
-	check(attachTodoReminder({ name: 'run_code', agent: childAg }, okResult, accept) === accept, `cleared subagent stays quiet (${i + 1})`);
+	recordTodoReminderStep({ name: 'run_code', agent: childAg }, okResult);
+	check(consumeTodoReminderMessage(childAg, enterDecision) === undefined, `cleared subagent stays quiet (${i + 1})`);
 }
 
 // Subagent workstyle anchor wording & delivery gating
