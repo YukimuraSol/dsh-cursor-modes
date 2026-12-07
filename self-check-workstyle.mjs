@@ -442,6 +442,22 @@ check(
 	todoErr10Msg?.content?.[0]?.text === formatTodoReminderText(10),
 	'todo reminder still fires at step 10 even when the 10th step errors'
 );
+
+// New turn without todo_write clears leftover hasPending from previous turn
+check(
+	consumeTodoReminderMessage(
+		errTodoAg,
+		{ kind: 'enter', messages: [{ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'next turn' }] }] }
+	) === undefined,
+	'new turn user delivery clears leftover todo state'
+);
+for (let i = 1; i <= TODO_REMIND_INTERVAL; i++) {
+	recordTodoReminderStep({ name: 'run_code', agent: errTodoAg }, okResult);
+	check(
+		consumeTodoReminderMessage(errTodoAg, enterDecision) === undefined,
+		`new turn without todo_write stays quiet (${i})`
+	);
+}
 resetTodoReminderState();
 resetParallelReminderState();
 
