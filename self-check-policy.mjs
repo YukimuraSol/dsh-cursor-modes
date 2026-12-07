@@ -577,9 +577,10 @@ eq(promptsSource.split('spawn_teammate').length - 1, 0, 'prompts.js never names 
 
 // --- the byte budget, both variants -------------------------------------------
 // The literal as written in prompts.js (the ui-block placeholder left
-// unexpanded) is what the plan's code block measures: 12,607 bytes without the
-// board sentence; spliced, 12,761 (2026-12-03: +816 for the dispatched-plan rule;
-// 2026-12-05: +276 for plan-mode stop-exploring, single-approach, and reuse hints).
+// unexpanded) is what the plan's code block measures: 12,782 bytes without the
+// board sentence; spliced, 12,936 (2026-12-03: +816 for the dispatched-plan rule;
+// 2026-12-05: +276 for plan-mode stop-exploring, single-approach, and reuse hints;
+// 2026-12-07: +175 for the dispatched-plan-is-out-of-the-card-choice premise).
 // The multitask section is 5,763 / 5,917
 // (2026-11-30: -2,463 of retire-work removed, +1,155 of fork-first text).
 const literal = RULES.replace(prompts.UI_BLOCK_SENTENCE, '${UI_BLOCK_SENTENCE}');
