@@ -192,7 +192,7 @@ check(
 );
 check(
 	remindedText === formatTodoReminderText(TODO_REMIND_INTERVAL)
-		&& remindedText.includes('距上次更新 todo 已过 8 步，请根据任务进度及时同步to do状态，并反思当前任务阶段是否存在过度执行/重心聚焦错误的情况'),
+		&& remindedText.includes(`距上次更新 todo 已过 ${TODO_REMIND_INTERVAL} 步，请根据任务进度及时同步to do状态，并反思当前任务阶段是否存在过度执行/重心聚焦错误的情况`),
 	'todo reminder fires at exact interval with expected wording'
 );
 check(
@@ -239,16 +239,16 @@ for (let s = 1; s < TODO_REMIND_INTERVAL * 2; s++) {
 	recordTodoReminderStep({ name: 'run_code', agent: childAg }, okResult);
 	const msg = consumeTodoReminderMessage(childAg, enterDecision);
 	if (s === TODO_REMIND_INTERVAL) {
-		check((msg?.content?.[0]?.text ?? '').includes('距上次更新 todo 已过 8 步'), 'child triggers at step 8');
+		check((msg?.content?.[0]?.text ?? '').includes(`距上次更新 todo 已过 ${TODO_REMIND_INTERVAL} 步`), 'child triggers at step 10');
 	} else {
 		check(msg === undefined, `child quiet at step ${s}`);
 	}
 }
 recordTodoReminderStep({ name: 'run_code', agent: childAg }, okResult);
-const step16 = consumeTodoReminderMessage(childAg, enterDecision);
+const step20 = consumeTodoReminderMessage(childAg, enterDecision);
 check(
-	(step16?.content?.[0]?.text ?? '').includes('距上次更新 todo 已过 16 步，请根据任务进度及时同步to do状态，并反思当前任务阶段是否存在过度执行/重心聚焦错误的情况'),
-	'child triggers again at step 16 when todo still pending'
+	(step20?.content?.[0]?.text ?? '').includes(`距上次更新 todo 已过 ${TODO_REMIND_INTERVAL * 2} 步，请根据任务进度及时同步to do状态，并反思当前任务阶段是否存在过度执行/重心聚焦错误的情况`),
+	'child triggers again at step 20 when todo still pending'
 );
 clearTodoReminderSession('sess-sub-1');
 for (let i = 0; i < TODO_REMIND_INTERVAL + 1; i++) {
@@ -261,8 +261,9 @@ check(
 	!SUBAGENT_WORKSTYLE_LINE.includes('根据用户意图决定执行深度')
 		&& SUBAGENT_WORKSTYLE_LINE.includes('预算预期')
 		&& SUBAGENT_WORKSTYLE_LINE.includes('禁止将相互无依赖关系的调用分散多轮')
-		&& SUBAGENT_WORKSTYLE_LINE.includes('禁止积压多步 todo 一次性勾完'),
-	'subagent workstyle anchor omits user-intent clause and keeps execution clauses'
+		&& SUBAGENT_WORKSTYLE_LINE.includes('禁止积压多步 todo 一次性勾完')
+		&& SUBAGENT_WORKSTYLE_LINE.includes('不得过度调查，也不过度验证'),
+	'subagent workstyle anchor omits user-intent clause and keeps execution + anti-over-investigation clauses'
 );
 const agentMsgNotice = subagentWorkstyleNotice({
 	kind: 'enter',
@@ -347,28 +348,11 @@ recordParallelToolStep(
 );
 check(consumeParallelReminderMessage(ptcAg, enterDecision, true) === undefined, 'batched >=2 tools.* in one run_code resets PTC counter');
 
-// Non-PTC: a step with >= 2 calls resets counter; 8 consecutive single-tool steps trigger non-PTC wording
-for (let i = 1; i < PARALLEL_REMIND_INTERVAL; i++) {
+// Non-PTC / standard mode (no run_code): never triggers parallel reminder
+for (let i = 1; i <= PARALLEL_REMIND_INTERVAL * 2; i++) {
 	recordParallelToolStep({ name: 'read', agent: nonPtcAg }, okResult, false);
-	check(consumeParallelReminderMessage(nonPtcAg, enterDecision, false) === undefined, `non-PTC quiet before step 8 (${i})`);
+	check(consumeParallelReminderMessage(nonPtcAg, enterDecision, false) === undefined, `non-PTC/standard never triggers parallel reminder (${i})`);
 }
-// Step with 2 parallel calls resets counter to 0
-recordParallelToolStep({ name: 'read', agent: nonPtcAg }, okResult, false);
-recordParallelToolStep({ name: 'grep', agent: nonPtcAg }, okResult, false);
-check(consumeParallelReminderMessage(nonPtcAg, enterDecision, false) === undefined, 'non-PTC multi-tool step resets counter');
-
-// Now 8 consecutive single-tool steps trigger non-PTC reminder
-for (let i = 1; i < PARALLEL_REMIND_INTERVAL; i++) {
-	recordParallelToolStep({ name: 'read', agent: nonPtcAg }, okResult, false);
-	check(consumeParallelReminderMessage(nonPtcAg, enterDecision, false) === undefined, `non-PTC second run quiet (${i})`);
-}
-recordParallelToolStep({ name: 'read', agent: nonPtcAg }, okResult, false);
-const stdMsg8 = consumeParallelReminderMessage(nonPtcAg, enterDecision, false);
-check(
-	stdMsg8?.content?.[0]?.text === formatParallelReminderText(8, false)
-		&& stdMsg8?.content?.[0]?.text.includes('你已经连续 8 次在工具调用时没有并行'),
-	'non-PTC reminder triggers at step 8 with non-PTC wording'
-);
 
 // New turn (user message) resets serial counter so prior-turn tail never bleeds into the next turn
 for (let i = 1; i <= 7; i++) {
