@@ -348,6 +348,33 @@ check(
 		&& stdMsg8?.content?.[0]?.text.includes('你已经连续 8 次在工具调用时没有并行'),
 	'non-PTC reminder triggers at step 8 with non-PTC wording'
 );
+
+// New turn (user message) resets serial counter so prior-turn tail never bleeds into the next turn
+for (let i = 1; i <= 7; i++) {
+	recordParallelToolStep(
+		{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools.read({ file_path: 't${i}.js' })` } },
+		okResult,
+		true
+	);
+	consumeParallelReminderMessage(ptcAg, enterDecision, true);
+}
+check(
+	consumeParallelReminderMessage(
+		ptcAg,
+		{ kind: 'enter', messages: [{ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'new turn' }] }] },
+		true
+	) === undefined,
+	'new turn user delivery resets counter quietly'
+);
+recordParallelToolStep(
+	{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools.read({ file_path: 'new1.js' })` } },
+	okResult,
+	true
+);
+check(
+	consumeParallelReminderMessage(ptcAg, enterDecision, true) === undefined,
+	'first step of new turn does NOT trigger 8-step reminder from previous turn'
+);
 resetParallelReminderState();
 
 console.log(`self-check-workstyle: ${passed} passed, ${failed} failed`);
