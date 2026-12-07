@@ -830,27 +830,36 @@ eq(planSection.text({ agent: makeAgent(forkSession) }), MODE_RULES, 'a fork is N
 const childStep = await markerStep(childAgent, [{ role: 'user', source: { kind: 'user' } }]);
 same(markerIn(childStep), [], 'a subagent step carries no <当前模式> marker');
 
-// --- the role brief (2026-11-30): one notice, before the task ----------------
+// --- the role brief (2026-11-30): one notice before the task, plus workstyle anchor after task ---
 const taskMessage = { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '去数一下目录' }] };
 const briefStep = await preStep({ agent: childAgent, signal: { aborted: false } },
 	async () => ({ kind: 'enter', messages: [taskMessage] }));
 const briefMessages = Array.isArray(briefStep?.messages) ? briefStep.messages : [];
-eq(briefMessages.length, 2, 'the brief is added to the step, not instead of it');
+eq(briefMessages.length, 3, 'initial subagent dispatch carries [role brief, task, workstyle anchor]');
 eq(briefMessages[0]?.source?.form, 'notice', 'the brief comes FIRST, ahead of the task it explains');
 eq(briefMessages[0]?.source?.form, 'notice', 'and it wears the SAME form the mode marker does, so the renderer shows a notice row, not a user bubble');
 eq(briefMessages[0]?.source?.kind, 'dsh-cursor-modes', 'it is stamped with the plugin source kind, like the mode marker');
 eq(briefMessages[0]?.source?.summary, '子代理角色简报', 'the one line the conversation can show for it');
-eq(briefMessages[1], taskMessage, 'the task stays last and untouched');
+eq(briefMessages[1], taskMessage, 'the task stays in the middle and untouched');
+eq(briefMessages[2]?.source?.summary, '子代理执行纪律', 'the subagent workstyle anchor trails the task');
+eq(briefMessages[2]?.content?.[0]?.text.includes('根据用户意图决定执行深度'), false, 'subagent anchor excludes main-agent user-intent clause');
 eq(briefMessages[0]?.content?.[0]?.text.includes('上面这些是主代理之前的对话记录'), true,
 	'a seeded child is told the history above it is inherited background');
 eq(briefMessages[0]?.content?.[0]?.text.includes('只服从主代理'), true, 'and that the main agent is now its only source of orders');
 eq(briefMessages[0]?.content?.[0]?.text.includes('不要出计划'), true, 'the mode rules it inherited do not apply to it any more');
 
 // Once logged, the brief never repeats: the log itself is the dedupe.
+// A subsequent `send_message` (`agent-message`) carries ONLY the trailing workstyle anchor,
+// while internal tool-loop steps carry nothing.
 childSession.append('user/message', briefMessages[0]);
+const sendMsg = { role: 'user', source: { kind: 'agent-message' }, content: [{ type: 'text', text: '继续补充核查' }] };
 const afterBrief = await preStep({ agent: childAgent, signal: { aborted: false } },
-	async () => ({ kind: 'enter', messages: [taskMessage] }));
-eq(Array.isArray(afterBrief?.messages) ? afterBrief.messages.length : 0, 1, 'a second step carries no second brief');
+	async () => ({ kind: 'enter', messages: [sendMsg] }));
+eq(Array.isArray(afterBrief?.messages) ? afterBrief.messages.length : 0, 2, 'send_message wakeup carries no second brief, only task + workstyle anchor');
+eq(afterBrief?.messages?.[1]?.source?.summary, '子代理执行纪律', 'send_message appends the subagent workstyle anchor');
+const toolLoopStep = await preStep({ agent: childAgent, signal: { aborted: false } },
+	async () => ({ kind: 'enter', messages: [] }));
+eq(Array.isArray(toolLoopStep?.messages) ? toolLoopStep.messages.length : 0, 0, 'internal tool-loop step carries neither brief nor workstyle anchor');
 
 // An INHERITED switch notice wears the same kind+form. It must not count as the
 // brief: a fork inherits the parent's "switched to plan mode" row, and matching on

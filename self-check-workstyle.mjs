@@ -12,8 +12,14 @@ import {
 import {
 	TODO_REMIND_INTERVAL,
 	attachTodoReminder,
+	clearTodoReminderSession,
 	resetTodoReminderState
 } from './lib/todo-reminder.js';
+import {
+	SUBAGENT_WORKSTYLE_LINE,
+	SUBAGENT_WORKSTYLE_SUMMARY,
+	subagentWorkstyleNotice
+} from './lib/subagent-brief.js';
 import { TOOL_DESCRIPTION_BUILDERS } from './lib/tool-shadows.js';
 import {
 	COMPACTION_INSTRUCTION,
@@ -190,6 +196,68 @@ for (let i = 0; i < TODO_REMIND_INTERVAL + 1; i++) {
 		`no todo reminder after all items completed (step ${i + 1})`
 	);
 }
+
+// 8 -> 16 step cadence when todo stays pending, plus main/subagent isolation & disposal cleanup
+resetTodoReminderState();
+const mainAg = { session: { id: 'sess-main-1', header: { origin: 'main' } } };
+const childAg = { session: { id: 'sess-sub-1', header: { origin: 'subagent' } } };
+attachTodoReminder(
+	{ name: 'todo_write', agent: childAg, arguments: { todos: [{ id: '1', content: 'child task', status: 'pending' }] } },
+	okResult,
+	accept
+);
+attachTodoReminder(
+	{ name: 'todo_write', agent: mainAg, arguments: { todos: [{ id: '1', content: 'main task', status: 'pending' }] } },
+	okResult,
+	accept
+);
+for (let s = 1; s < TODO_REMIND_INTERVAL * 2; s++) {
+	// Main agent runs only 2 steps; must not trigger or affect child agent
+	if (s <= 2) {
+		check(attachTodoReminder({ name: 'run_code', agent: mainAg }, okResult, accept) === accept, `main step ${s} quiet`);
+	}
+	const res = attachTodoReminder({ name: 'run_code', agent: childAg }, okResult, accept);
+	const txt = (res?.content ?? []).map((b) => b.text).join('');
+	if (s === TODO_REMIND_INTERVAL) {
+		check(txt.includes(`距上次更新 todo 已过 ${TODO_REMIND_INTERVAL} 步`), 'child triggers at step 8');
+	} else {
+		check(res === accept, `child quiet at step ${s}`);
+	}
+}
+const step16 = attachTodoReminder({ name: 'run_code', agent: childAg }, okResult, accept);
+check(
+	(step16?.content ?? []).map((b) => b.text).join('').includes(`距上次更新 todo 已过 ${TODO_REMIND_INTERVAL * 2} 步，请根据任务进度及时同步 to do 状态。`),
+	'child triggers again at step 16 when todo still pending'
+);
+clearTodoReminderSession('sess-sub-1');
+for (let i = 0; i < TODO_REMIND_INTERVAL + 1; i++) {
+	check(attachTodoReminder({ name: 'run_code', agent: childAg }, okResult, accept) === accept, `cleared subagent stays quiet (${i + 1})`);
+}
+
+// Subagent workstyle anchor wording & delivery gating
+check(
+	!SUBAGENT_WORKSTYLE_LINE.includes('根据用户意图决定执行深度')
+		&& SUBAGENT_WORKSTYLE_LINE.includes('预算预期')
+		&& SUBAGENT_WORKSTYLE_LINE.includes('禁止将相互无依赖关系的调用分散多轮')
+		&& SUBAGENT_WORKSTYLE_LINE.includes('禁止积压多步 todo 一次性勾完'),
+	'subagent workstyle anchor omits user-intent clause and keeps execution clauses'
+);
+const agentMsgNotice = subagentWorkstyleNotice({
+	kind: 'enter',
+	messages: [{ role: 'user', source: { kind: 'agent-message' }, content: [{ type: 'text', text: 'wake up' }] }]
+});
+check(
+	agentMsgNotice?.source?.summary === SUBAGENT_WORKSTYLE_SUMMARY
+		&& agentMsgNotice?.content?.[0]?.text === SUBAGENT_WORKSTYLE_LINE,
+	'subagentWorkstyleNotice fires on send_message (agent-message)'
+);
+check(
+	subagentWorkstyleNotice({
+		kind: 'enter',
+		messages: [{ role: 'tool', source: { kind: 'tool' }, content: [{ type: 'text', text: 'ok' }] }]
+	}) === undefined,
+	'subagentWorkstyleNotice stays quiet during internal tool loops'
+);
 resetTodoReminderState();
 
 console.log(`self-check-workstyle: ${passed} passed, ${failed} failed`);
