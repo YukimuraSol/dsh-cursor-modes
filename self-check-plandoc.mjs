@@ -238,6 +238,53 @@ const planDoc = (out) => out.filter((record) => record.type === 'plugin:cursormo
 }
 
 // ===========================================================================
+// 8. a plan carrying a dispatched stamp -> never mounted, even when it changed
+// ===========================================================================
+{
+	const ctx = scenario();
+	const stamp = '\n' + '---' + '\nname: sealed\ndispatched: \'2026-12-07T09:00:00.000Z\'\ndispatchedChoice: multi\n' + '---' + '\n';
+	const sealed = createPlan(ctx, 'iota_99999999', 'sealed-v0');
+	const open = createPlan(ctx, 'kappa_aaaaaaaa', 'open-v0');
+	// The stamp lands after the file was claimed, the way a Build click does it.
+	writeFileSync(sealed, '# sealed' + stamp + '\nsealed-v0', 'utf8');
+	records.length = 0;
+	await sleep(5);
+
+	// The sealed one changes FIRST, so it would win "last touched" without the guard.
+	let exec = start(ctx, 'write', { file_path: sealed });
+	writeFileSync(sealed, '# sealed' + stamp + '\nsealed-v1 (edited after dispatch)', 'utf8');
+	finish(ctx, exec);
+	await sleep(5);
+	exec = start(ctx, 'write', { file_path: open });
+	writeFileSync(open, 'open-v1', 'utf8');
+	const out = planDoc(finish(ctx, exec));
+
+	ok(out.length === 1 && out[0].data.path === open && out[0].data.plan === 'open-v1',
+		'a dispatched plan never mounts; an unsealed one touched in the same turn still does',
+		JSON.stringify(out.map((r) => [r.data.path, r.data.plan])));
+}
+
+// ===========================================================================
+// 9. the sealed plan touched ALONE in its own call -> still nothing
+// ===========================================================================
+{
+	const ctx = scenario();
+	// The stamp must open the file: readPlanDispatch only reads a frontmatter block
+	// at byte 0, exactly like the Build bridge that writes it.
+	const head = '---\nname: sealed2\ndispatched: \'2026-12-07T09:00:00.000Z\'\n---\n';
+	const sealed = createPlan(ctx, 'lambda_bbbbbbbb', 'v0');
+	writeFileSync(sealed, head + 'v0', 'utf8');
+	records.length = 0;
+	await sleep(5);
+
+	const exec = start(ctx, 'write', { file_path: sealed });
+	writeFileSync(sealed, head + 'v1', 'utf8');
+	const out = planDoc(finish(ctx, exec));
+
+	ok(out.length === 0, 'a dispatched plan edited alone -> no plandoc at all', 'records=' + out.length);
+}
+
+// ===========================================================================
 // summary
 // ===========================================================================
 setModeEventAppend(undefined);

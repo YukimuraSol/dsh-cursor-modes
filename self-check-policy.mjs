@@ -584,8 +584,8 @@ eq(promptsSource.split('spawn_teammate').length - 1, 0, 'prompts.js never names 
 // (2026-11-30: -2,463 of retire-work removed, +1,155 of fork-first text).
 const literal = RULES.replace(prompts.UI_BLOCK_SENTENCE, '${UI_BLOCK_SENTENCE}');
 const literalTeam = RULES_TEAM.replace(prompts.UI_BLOCK_SENTENCE, '${UI_BLOCK_SENTENCE}');
-eq(Buffer.byteLength(literal, 'utf8'), 12607, 'the constant is 12,607 bytes: no board sentence baked in');
-eq(Buffer.byteLength(literalTeam, 'utf8'), 12761, 'the spliced text is 12,761 bytes');
+eq(Buffer.byteLength(literal, 'utf8'), 12782, 'the constant is 12,782 bytes: no board sentence baked in');
+eq(Buffer.byteLength(literalTeam, 'utf8'), 12936, 'the spliced text is 12,936 bytes');
 eq(Buffer.byteLength(BASE + MULTI_END, 'utf8'), 5763, 'the multitask section is 5,763 bytes of the constant');
 eq(Buffer.byteLength(TEAM + MULTI_END, 'utf8'), 5917, 'and 5,917 bytes spliced');
 eq(count(literal, '${UI_BLOCK_SENTENCE}'), 1, 'exactly one substitution point is left in the literal');
