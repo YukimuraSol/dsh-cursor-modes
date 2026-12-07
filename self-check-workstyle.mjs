@@ -172,7 +172,7 @@ for (let step = 1; step < TODO_REMIND_INTERVAL; step++) {
 const reminded = attachTodoReminder({ name: 'run_code', agent: fakeAgent }, okResult, accept);
 const remindedText = (reminded?.content ?? []).map((b) => b.text).join('');
 check(
-	remindedText.includes(`距上次更新 todo 已过 ${TODO_REMIND_INTERVAL} 步，请根据任务进度及时同步 to do 状态。`),
+	remindedText.includes(`距上次更新 todo 已过 ${TODO_REMIND_INTERVAL} 步，请根据任务进度及时同步to do状态，并反思当前任务阶段是否存在过度执行/重心聚焦错误的情况`),
 	'todo reminder fires at exact interval with expected wording'
 );
 check(
@@ -226,7 +226,7 @@ for (let s = 1; s < TODO_REMIND_INTERVAL * 2; s++) {
 }
 const step16 = attachTodoReminder({ name: 'run_code', agent: childAg }, okResult, accept);
 check(
-	(step16?.content ?? []).map((b) => b.text).join('').includes(`距上次更新 todo 已过 ${TODO_REMIND_INTERVAL * 2} 步，请根据任务进度及时同步 to do 状态。`),
+	(step16?.content ?? []).map((b) => b.text).join('').includes(`距上次更新 todo 已过 ${TODO_REMIND_INTERVAL * 2} 步，请根据任务进度及时同步to do状态，并反思当前任务阶段是否存在过度执行/重心聚焦错误的情况`),
 	'child triggers again at step 16 when todo still pending'
 );
 clearTodoReminderSession('sess-sub-1');
