@@ -381,6 +381,68 @@ check(
 	consumeParallelReminderMessage(ptcAg, enterDecision, true) === undefined,
 	'first step of new turn does NOT trigger 8-step reminder from previous turn'
 );
+
+// Bracket-style tools["pwsh"] + tools['read'] counts as >=2 tools.* and resets counter
+for (let i = 1; i <= 7; i++) {
+	recordParallelToolStep(
+		{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools["pwsh"]({ command: 'echo ${i}' })` } },
+		okResult,
+		true
+	);
+	consumeParallelReminderMessage(ptcAg, enterDecision, true);
+}
+recordParallelToolStep(
+	{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools["pwsh"]({}); await tools['read']({});` } },
+	okResult,
+	true
+);
+recordParallelToolStep(
+	{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools["pwsh"]({})` } },
+	okResult,
+	true
+);
+check(
+	consumeParallelReminderMessage(ptcAg, enterDecision, true) === undefined,
+	'bracket-style tools["x"] + tools[\'y\'] resets PTC counter'
+);
+
+// Even if hasRunCode() returns false, seeing run_code in post-execute delivers the PTC reminder
+resetParallelReminderState();
+const fallbackAg = { session: { id: 'sess-par-fallback' } };
+for (let i = 1; i <= PARALLEL_REMIND_INTERVAL; i++) {
+	recordParallelToolStep(
+		{ name: 'run_code', agent: fallbackAg, arguments: { code: `await tools["pwsh"]({})` } },
+		okResult,
+		false
+	);
+	if (i < PARALLEL_REMIND_INTERVAL) {
+		consumeParallelReminderMessage(fallbackAg, enterDecision, false);
+	}
+}
+const fallbackMsg = consumeParallelReminderMessage(fallbackAg, enterDecision, false);
+check(
+	fallbackMsg?.content?.[0]?.text === formatParallelReminderText(8, true),
+	'seenRunCode fallback delivers PTC reminder even when pre-step isPtc=false'
+);
+
+// Todo reminder still arms at step 10 even when step 10 returns isError: true
+resetTodoReminderState();
+const errTodoAg = { session: { id: 'sess-todo-err10' } };
+recordTodoReminderStep(
+	{ name: 'todo_write', agent: errTodoAg, arguments: { todos: [{ content: 'task', status: 'in_progress' }] } },
+	okResult
+);
+for (let i = 1; i < TODO_REMIND_INTERVAL; i++) {
+	recordTodoReminderStep({ name: 'run_code', agent: errTodoAg }, okResult);
+	consumeTodoReminderMessage(errTodoAg, enterDecision);
+}
+recordTodoReminderStep({ name: 'run_code', agent: errTodoAg }, { isError: true, content: [{ type: 'text', text: 'err' }] });
+const todoErr10Msg = consumeTodoReminderMessage(errTodoAg, enterDecision);
+check(
+	todoErr10Msg?.content?.[0]?.text === formatTodoReminderText(10),
+	'todo reminder still fires at step 10 even when the 10th step errors'
+);
+resetTodoReminderState();
 resetParallelReminderState();
 
 console.log(`self-check-workstyle: ${passed} passed, ${failed} failed`);
