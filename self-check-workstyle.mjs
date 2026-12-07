@@ -37,9 +37,19 @@ check(
 		&& !WORKSTYLE_PROMPT.includes('仅适用于允许动手的上下文'),
 	'workstyle uses universal opening without mode-exemption preamble'
 );
+check(
+	WORKSTYLE_PROMPT.includes('先判任务预算与期望深度')
+		&& WORKSTYLE_PROMPT.includes('不要盲目追求最大化细致化'),
+	'workstyle opens section 1 with task budget / expected depth judgement'
+);
 check(WORKSTYLE_PROMPT.includes('Promise.all'), 'workstyle mentions PTC Promise.all batching');
 check(WORKSTYLE_PROMPT.includes('最大化并行调用'), 'workstyle includes section 4 parallel calls');
-check(WORKSTYLE_PROMPT.includes('todo_write') && WORKSTYLE_PROMPT.includes('多步任务先建 Todo'), 'workstyle encourages todo_write for multi-step tasks');
+check(
+	WORKSTYLE_PROMPT.includes('todo_write')
+		&& WORKSTYLE_PROMPT.includes('执行类任务先建 Todo')
+		&& WORKSTYLE_PROMPT.includes('禁止积压多步 todo 一次性勾完'),
+	'workstyle encourages todo_write for execution tasks and forbids batch-completing backlog'
+);
 check(WORKSTYLE_PROMPT.includes('codebase_search') && WORKSTYLE_PROMPT.includes('read_lints'), 'workstyle references codebase_search & read_lints');
 check(WORKSTYLE_PROMPT.includes('连续尝试修复 3 次') && WORKSTYLE_PROMPT.includes('意外改动保护'), 'workstyle includes 3-strike breaker & unexpected edit guard');
 check(!/\$HOME|won't|cannot|refuse/i.test(WORKSTYLE_PROMPT), 'workstyle contains no refusal boilerplate');

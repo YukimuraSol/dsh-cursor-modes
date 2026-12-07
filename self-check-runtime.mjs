@@ -35,7 +35,7 @@ import { MODE_RULES, UI_BLOCK_SENTENCE, UI_BLOCK_SENTENCE_WITHOUT_TOOL } from '.
 import * as planModule from './lib/plan.js';
 // The expected marker text is built by the SHIPPED function, not re-spelled here:
 // the marker now carries a mode note, and a copy in this file would drift from it.
-import { modeMarkerText } from './lib/state.js';
+import { modeMarkerText, WORKSTYLE_MARKER_LINE } from './lib/state.js';
 
 let passed = 0;
 const failures = [];
@@ -700,38 +700,34 @@ const markerText = (mode) => modeMarkerText(mode);
 // <当前模式>…</当前模式>.
 function sameMarker(actual, mode, label) {
 	const text = actual.length === 1 ? actual[0] : null;
+	const expectedHead = markerText(mode).split('\n').slice(0, 2).join('\n');
 	ok(
 		typeof text === 'string'
-			&& text.startsWith(markerText(mode))
+			&& text.startsWith(expectedHead)
+			&& text.endsWith('\n' + WORKSTYLE_MARKER_LINE)
 			&& /^<当前模式>[^<>\n]+<\/当前模式>\n/.test(text),
 		label + ' — got ' + show(actual),
 	);
 }
-// The third line exists only when a short code is supplied; without one the
-// marker stays two lines. Expected is built from the shipped function so the
-// rule text is never re-spelled here.
-eq(
-	modeMarkerText('multi', '4f5909b6'),
-	modeMarkerText('multi') + '\n记忆库：.dsh/knowledge/4f5909b6/',
-	'unit: a short code appends the 记忆库 line as the marker\'s third line',
-);
-eq(modeMarkerText('multi').split('\n').length, 2, 'unit: without a short code the marker stays two lines');
+// The 记忆库 line exists only when a short code is supplied (sits right above
+// the trailing workstyle recency anchor).
+const multiNoShort = modeMarkerText('multi').split('\n');
+const multiWithShort = modeMarkerText('multi', '4f5909b6').split('\n');
+eq(multiNoShort.length, 3, 'unit: without a short code the marker has three lines (tag + rule + workstyle anchor)');
+eq(multiWithShort.length, 4, 'unit: with a short code the marker has four lines (tag + rule + 记忆库 + workstyle anchor)');
+eq(multiWithShort[2], '记忆库：.dsh/knowledge/4f5909b6/', 'unit: a short code puts the 记忆库 line as line 3');
+eq(multiWithShort[3], WORKSTYLE_MARKER_LINE, 'unit: workstyle recency anchor sits right below 记忆库');
 // The action line's byte budget: 227 bytes after the 2026-11-30 change, which
 // dropped the reuse clause and named the fork as the way to dispatch.
-eq(Buffer.byteLength(modeMarkerText('multi').split('\n')[1], 'utf8'), 227,
+eq(Buffer.byteLength(multiNoShort[1], 'utf8'), 227,
 	'unit: the multitask action line is 227 bytes');
-eq(Buffer.byteLength(modeMarkerText('multi', '4f5909b6'), 'utf8'), 303,
-	'unit: the whole three-line marker is 303 bytes (marker 38 + 1 + 227 + 1 + 记忆库 36)');
-// The same budget for plan mode: it now says what belongs in the plan.
 eq(Buffer.byteLength(modeMarkerText('plan').split('\n')[1], 'utf8'), 117,
 	'unit: the plan action line is 117 bytes');
-eq(Buffer.byteLength(modeMarkerText('plan', '4f5909b6'), 'utf8'), 188,
-	'unit: the whole three-line plan marker is 188 bytes');
 // The appended clause is the third of the four places the checklist discipline is
 // said out loud (Build tail, mode rules, marker); its wording must not drift.
-ok(modeMarkerText('multi').split('\n')[1].endsWith('；派活时先让每个子代理把清单建成自己的 todo 再动手'),
+ok(multiNoShort[1].endsWith('；派活时先让每个子代理把清单建成自己的 todo 再动手'),
 	'unit: the multitask action line ends with the build-your-own-todo clause');
-ok(modeMarkerText('plan').split('\n')[1].includes('todo') === false, 'unit: plan mode carries no todo clause (its delegation is read-only research)');
+ok(modeMarkerText('plan').split('\n')[1].includes('todo') === false, 'unit: plan mode action line carries no todo clause (its delegation is read-only research)');
 /** Mimic the loop: the messages a step returned are the next step's history. */
 const commitMessages = (target, decision) => {
 	for (const message of decision?.messages ?? []) target.session.history.push(message);
