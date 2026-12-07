@@ -10,28 +10,29 @@ Cursor-like mode switching for [DeepSeek Harness](https://github.com/deepseek-ai
 - **Plan mode** — persistent plan cards with an execution checklist.
 - **Per-mode tool policy** — the tool catalog changes with the mode; prompts are kept stable for request-cache reuse.
 - **Multitask mode** — a delegation mode: everything that needs a tool or an edit goes to a background worker, the foreground only answers, dispatches and reports back. There is no call quota to run out of.
-- **Checklist handover** — `subagent` and `subagent_fork` take a `todos` argument, and the child is told its starting checklist exactly once, in its first turn.
+- **Checklist handover** — the plan's execution checklist is a section of the plan body; the child is told its starting checklist once, in its first turn, through the prompt and the mode marker (the official tools have no `todos` argument).
 - **`list_running_agent`** — a small companion to `list_agents` that lists only the children still running, so a parent with many finished children keeps a short answer.
 
-## What's new in 0.2.1
+## What's new in 0.6.3
 
-- The approved checklist reaches the model **once**, as the opening notice of the turn the build starts — not as a per-step mirror of the UI's todo state. An unchanged list costs nothing; a changed one is a normal `todo_write`, not a new injected snapshot.
-- `list_running_agent` is registered by this plugin. It used to be patched into `@deepseek-ai/dsh-tool-subagent-control`, which any upgrade would have silently removed.
+- **Local code search** — `codebase_search` indexes the workspace into a local SQLite FTS5 database (built-in `node:sqlite`, no extra dependency) and answers by concept, with camelCase/snake_case symbols split into BM25-weighted tokens. Incremental by `mtime + size`; build output and dependency dirs are skipped at any depth, DSH runtime dirs only when the search root is `DSH_HOME`.
+- **Post-edit diagnostics** — a syntax check runs after every `write`/`edit`, and `read_lints` checks files or directories on demand. Three consecutive failures on one file trip a circuit breaker that tells the agent to stop and re-read instead of patching blindly.
+- **Dispatched plans are closed** — a plan whose frontmatter carries a `dispatched` stamp can no longer be written through the file tools, and it is never mounted as a fresh card even if some other path edits it.
 
 ## Install
 
 **From the Web UI** — Settings → Plugins → Add plugin, and paste either:
 
 ```
-github:YukimuraSol/dsh-cursor-modes
+github:YukimuraSol/dsh-cursor-modes#v0.6.3
 ```
 
-or the package name once it is on npm.
+Pin the tag to take a fixed release; drop `#v0.6.3` to follow `main`. The package itself is not published to npm.
 
 **From the CLI**
 
 ```bash
-dsh plugin --profile <your-profile> add github:YukimuraSol/dsh-cursor-modes
+dsh plugin --profile <your-profile> add github:YukimuraSol/dsh-cursor-modes#v0.6.3
 ```
 
 Restart the instance afterwards — the Host half loads at boot.
@@ -39,7 +40,7 @@ Restart the instance afterwards — the Host half loads at boot.
 ## Requirements
 
 - DeepSeek Harness with a `web` profile (the client half is a Web UI plugin).
-- Node 20+.
+- Node 24+ — DSH 0.2.2-rc.2 itself requires `>=24.9.0`, and `codebase_search` uses the built-in `node:sqlite`.
 
 The `@deepseek-ai/*` packages are supplied by the DSH installation itself and are declared as optional peers, so no second copy is installed.
 
