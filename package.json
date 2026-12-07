@@ -43,6 +43,7 @@
 		"lib/diagnostics.js",
 		"lib/codebase-index.js",
 		"lib/todo-reminder.js",
+		"lib/parallel-reminder.js",
 		"lib/compaction.js",
 		"lib/subagent-manager.js",
 		"lib/layout.js",

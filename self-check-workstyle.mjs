@@ -20,6 +20,14 @@ import {
 	resetTodoReminderState
 } from './lib/todo-reminder.js';
 import {
+	PARALLEL_REMIND_INTERVAL,
+	PARALLEL_REMINDER_SOURCE_KIND,
+	consumeParallelReminderMessage,
+	formatParallelReminderText,
+	recordParallelToolStep,
+	resetParallelReminderState
+} from './lib/parallel-reminder.js';
+import {
 	SUBAGENT_WORKSTYLE_LINE,
 	SUBAGENT_WORKSTYLE_SUMMARY,
 	subagentWorkstyleNotice
@@ -273,6 +281,74 @@ check(
 	'subagentWorkstyleNotice stays quiet during internal tool loops'
 );
 resetTodoReminderState();
+
+// 6. parallel tool-call reminder (PTC via run_code presence, and non-PTC step batching)
+resetParallelReminderState();
+const ptcAg = { session: { id: 'sess-par-ptc' } };
+const nonPtcAg = { session: { id: 'sess-par-std' } };
+
+// PTC: 7 serial run_code calls stay quiet, 8th triggers PTC message
+for (let i = 1; i < PARALLEL_REMIND_INTERVAL; i++) {
+	recordParallelToolStep(
+		{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools.read({ file_path: 'a${i}.js' })` } },
+		okResult,
+		true
+	);
+	check(consumeParallelReminderMessage(ptcAg, enterDecision, true) === undefined, `PTC quiet before step 8 (${i})`);
+}
+// todo_write-only run_code must not inflate counter
+recordParallelToolStep(
+	{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools.todo_write({ todos: [] })` } },
+	okResult,
+	true
+);
+check(consumeParallelReminderMessage(ptcAg, enterDecision, true) === undefined, 'PTC todo_write-only run_code ignored');
+
+recordParallelToolStep(
+	{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools.read({ file_path: 'a8.js' })` } },
+	okResult,
+	true
+);
+const ptcMsg8 = consumeParallelReminderMessage(ptcAg, enterDecision, true);
+check(
+	ptcMsg8?.source?.kind === PARALLEL_REMINDER_SOURCE_KIND
+		&& ptcMsg8?.source?.form === undefined
+		&& ptcMsg8?.content?.[0]?.text === formatParallelReminderText(8, true)
+		&& ptcMsg8?.content?.[0]?.text.includes('你已经连续 8 次在runcode中没有并行子工具调用'),
+	'PTC reminder triggers at step 8 with run_code wording and UI context-injection source'
+);
+
+// Promise.all resets PTC counter
+recordParallelToolStep(
+	{ name: 'run_code', agent: ptcAg, arguments: { code: `await Promise.all([tools.read({ file_path: 'a.js' }), tools.read({ file_path: 'b.js' })])` } },
+	okResult,
+	true
+);
+check(consumeParallelReminderMessage(ptcAg, enterDecision, true) === undefined, 'Promise.all resets PTC counter');
+
+// Non-PTC: a step with >= 2 calls resets counter; 8 consecutive single-tool steps trigger non-PTC wording
+for (let i = 1; i < PARALLEL_REMIND_INTERVAL; i++) {
+	recordParallelToolStep({ name: 'read', agent: nonPtcAg }, okResult, false);
+	check(consumeParallelReminderMessage(nonPtcAg, enterDecision, false) === undefined, `non-PTC quiet before step 8 (${i})`);
+}
+// Step with 2 parallel calls resets counter to 0
+recordParallelToolStep({ name: 'read', agent: nonPtcAg }, okResult, false);
+recordParallelToolStep({ name: 'grep', agent: nonPtcAg }, okResult, false);
+check(consumeParallelReminderMessage(nonPtcAg, enterDecision, false) === undefined, 'non-PTC multi-tool step resets counter');
+
+// Now 8 consecutive single-tool steps trigger non-PTC reminder
+for (let i = 1; i < PARALLEL_REMIND_INTERVAL; i++) {
+	recordParallelToolStep({ name: 'read', agent: nonPtcAg }, okResult, false);
+	check(consumeParallelReminderMessage(nonPtcAg, enterDecision, false) === undefined, `non-PTC second run quiet (${i})`);
+}
+recordParallelToolStep({ name: 'read', agent: nonPtcAg }, okResult, false);
+const stdMsg8 = consumeParallelReminderMessage(nonPtcAg, enterDecision, false);
+check(
+	stdMsg8?.content?.[0]?.text === formatParallelReminderText(8, false)
+		&& stdMsg8?.content?.[0]?.text.includes('你已经连续 8 次在工具调用时没有并行'),
+	'non-PTC reminder triggers at step 8 with non-PTC wording'
+);
+resetParallelReminderState();
 
 console.log(`self-check-workstyle: ${passed} passed, ${failed} failed`);
 assert.equal(failed, 0);
