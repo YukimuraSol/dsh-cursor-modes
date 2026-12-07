@@ -326,6 +326,27 @@ recordParallelToolStep(
 );
 check(consumeParallelReminderMessage(ptcAg, enterDecision, true) === undefined, 'Promise.all resets PTC counter');
 
+// Batched sequential >= 2 tools.* calls in one run_code also resets PTC counter
+for (let i = 1; i <= 7; i++) {
+	recordParallelToolStep(
+		{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools.read({ file_path: 's${i}.js' })` } },
+		okResult,
+		true
+	);
+	consumeParallelReminderMessage(ptcAg, enterDecision, true);
+}
+recordParallelToolStep(
+	{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools.edit({ file_path: 'a.js' }); await tools.edit({ file_path: 'b.js' });` } },
+	okResult,
+	true
+);
+recordParallelToolStep(
+	{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools.read({ file_path: 'after.js' })` } },
+	okResult,
+	true
+);
+check(consumeParallelReminderMessage(ptcAg, enterDecision, true) === undefined, 'batched >=2 tools.* in one run_code resets PTC counter');
+
 // Non-PTC: a step with >= 2 calls resets counter; 8 consecutive single-tool steps trigger non-PTC wording
 for (let i = 1; i < PARALLEL_REMIND_INTERVAL; i++) {
 	recordParallelToolStep({ name: 'read', agent: nonPtcAg }, okResult, false);
