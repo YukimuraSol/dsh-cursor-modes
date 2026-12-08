@@ -107,64 +107,52 @@ ok(!Object.hasOwn(multiPrompt, 'MULTI_SECTION_TEAM'), 'no pre-built team constan
 // 2. the write-exemption paragraph (the two variants and their one difference)
 // ===========================================================================
 // Spelled out rather than imported: a check that reads the constant it is
-// checking cannot notice the constant changing.
-const WITHOUT_TOOL = [
-	"Two kinds of writes are not execution and are allowed. **In plan mode, these writes are allowed:**",
-	'- ' + tick('create_plan') + ' — writes the plan document itself; the plan is the artifact, not a change to the system.',
-	'- ' + tick('edit') + ' — a targeted change to the plan document, an existing ' + tick('~/.dsh/ui-blocks/*.uiblock') + ', or generated material under ' + tick('~/.dsh/ui-captures/') + '.',
-	'- ' + tick('write') + ' — replaces one of those files.',
-	"Turning a page into a UI block is building that artifact, not executing the task: do it. Never answer that you cannot build while the marker reads plan, and never offer a plan in place of the block the user asked for. Capturing the material the block is assembled from is part of the same step, and that capture is fetched output rather than source: an edit that never reaches disk breaks rebuilding the block from it. When a block is already large, rebuilding it from the captured material is cheaper than editing the block file.",
-	"Both are planning material. Everything else stays read-only.",
+// checking cannot notice the constant changing. 2026-12-08: the block is Chinese
+// now, and the tool-free variant drops THREE lines (the whole ui-block family),
+// not the one half-sentence it used to drop.
+const TOGGLE_LINES = [
+	'- ' + tick('create_ui_block') + ' —— 在 ' + tick('~/.dsh/ui-blocks/') + ' 下构建 UI 草稿；草稿属于规划材料。',
+	'- ' + tick('list_pages') + ' —— 列出浏览器扩展正在上报的标签页，配合 ' + tick('capture_page') + ' 使用。',
+	'- ' + tick('capture_page') + ' —— 抓取网页素材。'
 ].join('\n');
-const UI_LINE = '- ' + tick('create_ui_block') + ' — builds a UI draft under ' + tick('~/.dsh/ui-blocks/') + '; a draft is planning material.\n';
-const FULL_SENTENCE = WITHOUT_TOOL.replace('- ' + tick('edit'), UI_LINE + '- ' + tick('edit'));
+const WITHOUT_TOOL = [
+	'以下几种非只读操作不属于执行，是被允许的。在 plan 模式下，允许以下操作用来协助 plan：',
+	'- ' + tick('create_plan') + ' —— 编写计划文档本身；计划是规划产物，不是对系统的更改。',
+	'- ' + tick('edit') + ' —— 对计划文档、现有的 ' + tick('~/.dsh/ui-blocks/*.uiblock') + ' 或 ' + tick('~/.dsh/ui-captures/') + ' 下生成的材料进行有针对性的修改。',
+	'- ' + tick('write') + ' —— 替换上述文件之一。',
+	'- 对内置浏览器的部分操作。'
+].join('\n');
+const FULL_SENTENCE = WITHOUT_TOOL.replace('- ' + tick('edit'), TOGGLE_LINES + '\n- ' + tick('edit'));
 eq(prompts.UI_BLOCK_SENTENCE_WITHOUT_TOOL, WITHOUT_TOOL, 'the tool-free exemption is verbatim');
 eq(prompts.UI_BLOCK_SENTENCE, FULL_SENTENCE, 'the full exemption is verbatim');
 // The teeth: one substitution is all the section needs to swap variants, so the
-// two strings may differ by that half-sentence and by nothing else.
+// two strings may differ by those three lines and by nothing else.
 eq(
-	prompts.UI_BLOCK_SENTENCE.replace(UI_LINE, ''),
+	prompts.UI_BLOCK_SENTENCE.replace(TOGGLE_LINES + '\n', ''),
 	prompts.UI_BLOCK_SENTENCE_WITHOUT_TOOL,
-	'the two variants differ by exactly one tool line'
+	'the two variants differ by exactly the three ui-block lines'
 );
 eq(
-	count(prompts.UI_BLOCK_SENTENCE, UI_LINE),
+	count(prompts.UI_BLOCK_SENTENCE, TOGGLE_LINES),
 	1,
-	'the removed tool line occurs once, so the swap cannot delete more than intended'
+	'the removed three-line block occurs once, so the swap cannot delete more than intended'
 );
-ok(
-	prompts.UI_BLOCK_SENTENCE.includes(tick('create_ui_block')),
-	'the full variant does name the tool, which is why the swap exists'
-);
-ok(!WITHOUT_TOOL.includes('create_ui_block'), 'the tool-free variant never mentions the absent tool');
-ok(
-	WITHOUT_TOOL.includes(tick('~/.dsh/ui-blocks/*.uiblock')),
-	'the tool-free variant still allows REVISING an existing draft: that path is a rule, not a tool recommendation'
-);
-ok(WITHOUT_TOOL.includes('~/.dsh/ui-blocks/'), 'the tool-free variant still names the draft directory');
-	// Generated material (2026-11-11): the exemption names WHICH tree and WHY, in the
-	// same passive voice, and it holds for the tool-free variant too — a capture is
-	// created by no tool, so a deployment without create_ui_block may still write one.
-	ok(WITHOUT_TOOL.includes(tick('~/.dsh/ui-captures/')), 'both variants allow generated material under ui-captures');
-	ok(WITHOUT_TOOL.includes('fetched output rather than source'), '... and give the reason: fetched output, not source');
-	ok(WITHOUT_TOOL.includes('an edit that never reaches disk'), '... naming what a refused edit would cost: the on-disk copy');
-ok(WITHOUT_TOOL.includes(tick('create_plan')), 'the tool-free variant keeps the plan document half, which is always mounted');
-ok(WITHOUT_TOOL.endsWith('.'), 'the tool-free variant ends with a period');
-ok(
-	WITHOUT_TOOL.endsWith('Everything else stays read-only.'),
-	'the tool-free variant still re-asserts read-only for everything else'
-);
-ok(WITHOUT_TOOL.includes('Both are planning material.'), 'the tool-free variant keeps its closing clause');
-eq(count(WITHOUT_TOOL, 'these writes are allowed'), 1, 'the tool-free variant states the rule once');
-// Deleting a clause in the middle of a sentence is how edits leave a seam
-// ("...for the plan document Revision goes..."): assert the seam is gone.
-ok(!WITHOUT_TOOL.includes('document Revision'), 'deleting the half-sentence did not weld two sentences together');
-ok(!WITHOUT_TOOL.includes(', .'), 'no orphaned comma left behind');
-ok(!WITHOUT_TOOL.includes(' .'), 'no double space before a period');
+ok(prompts.UI_BLOCK_SENTENCE.includes(tick('create_ui_block')), 'the full variant names the ui-block tool, which is why the swap exists');
+for (const gone of ['create_ui_block', 'list_pages', 'capture_page']) {
+	ok(!WITHOUT_TOOL.includes(tick(gone)), 'the tool-free variant never names the absent tool: ' + gone);
+}
+ok(WITHOUT_TOOL.includes(tick('~/.dsh/ui-blocks/*.uiblock')), 'the tool-free variant still allows revising an existing draft');
+ok(WITHOUT_TOOL.includes(tick('~/.dsh/ui-captures/')), 'both variants allow generated material under ui-captures');
+ok(WITHOUT_TOOL.includes('进行有针对性的修改'), 'both variants say the change is targeted');
+ok(WITHOUT_TOOL.includes(tick('create_plan')), 'the tool-free variant keeps the plan document half');
+ok(WITHOUT_TOOL.endsWith('。'), 'the tool-free variant ends on a full stop');
+ok(WITHOUT_TOOL.includes('对内置浏览器的部分操作'), 'both variants leave the in-product browser tools alone');
+eq(count(WITHOUT_TOOL, '允许以下操作用来协助 plan'), 1, 'the tool-free variant states the rule once');
+ok(!WITHOUT_TOOL.includes(', 。'), 'no orphaned comma left behind');
 ok(!WITHOUT_TOOL.includes('\n\n'), 'the paragraph is still one block, not two');
 ok(prompts.UI_BLOCK_SENTENCE.length > WITHOUT_TOOL.length, 'the tool-free variant is the shorter one');
-// Stated as a boundary, never as an invitation: the passive wording is the point.
-for (const cheer of ['you may', 'You may', 'feel free', 'Feel free', 'go ahead and', 'please']) {
+// Stated as a boundary, never as an invitation.
+for (const cheer of ['可以随意', '放心', '随便']) {
 	ok(!WITHOUT_TOOL.includes(cheer), 'the exemption carries no encouraging phrasing: ' + cheer);
 	ok(!prompts.UI_BLOCK_SENTENCE.includes(cheer), 'the full exemption carries no encouraging phrasing: ' + cheer);
 }
@@ -180,45 +168,38 @@ const ENTRY_FREE = E.replace(prompts.UI_BLOCK_SENTENCE, prompts.UI_BLOCK_SENTENC
 eq(count(E, prompts.UI_BLOCK_SENTENCE), 1, 'the plan section carries the exemption exactly once');
 // Exactly-once is what makes the swap safe: a second copy would survive it and
 // the tool-free prompt would still name the missing tool.
-ok(!ENTRY_FREE.includes('create_ui_block'), 'ONE substitution removes the tool name from the plan section');
+for (const gone of ['create_ui_block', 'list_pages', 'capture_page']) {
+	ok(!ENTRY_FREE.includes(tick(gone)), 'ONE substitution removes the tool name from the plan section: ' + gone);
+}
 eq(count(ENTRY_FREE, prompts.UI_BLOCK_SENTENCE_WITHOUT_TOOL), 1, 'the swapped section carries the tool-free variant once');
 eq(
 	ENTRY_FREE.length,
 	E.length - (prompts.UI_BLOCK_SENTENCE.length - prompts.UI_BLOCK_SENTENCE_WITHOUT_TOOL.length),
 	'the swap changed the plan section by that paragraph and nothing else'
 );
-ok(ENTRY_FREE.includes('you MUST NOT make any edits'), 'the swap leaves the blanket prohibition standing');
-ok(ENTRY_FREE.includes('Everything else stays read-only.'), 'the swapped section still re-asserts read-only for everything else');
+ok(ENTRY_FREE.includes('绝不能进行任何允许情况之外的编辑或非只读操作'), 'the swap leaves the blanket prohibition standing');
 
 // --- entry set --------------------------------------------------------------
 // Counted INSIDE the plan section: the multitask section carries a numbered list
-// of its own ("the foreground does three things"), and a whole-constant count
+// of its own (the foreground does four things now), and a whole-constant count
 // would read that list as extra plan entries.
 const PLAN_SECTION = E.slice(E.indexOf('## 当模式为 plan 时'), E.indexOf('## 当模式为 multitask 时'));
-eq((PLAN_SECTION.match(/^\d+\. /gm) ?? []).length, 12, 'the entry set has its twelve numbered items');
-eq((E.match(/^\d+\. /gm) ?? []).length, 16, 'and the multitask section contributes exactly its four (12 + 4)');
-for (let n = 1; n <= 12; n++) ok(E.includes('\n' + n + '. '), 'entry item ' + n + ' is present');
-ok(E.includes('calling the create_plan tool'), 'entry names create_plan as how a plan is presented');
-ok(E.includes('ask_user_question tool'), 'entry routes every question through ask_user_question');
-ok(E.includes('via the subagent tool'), 'entry names this harness\'s subagent tool, not "the task tool"');
-ok(E.includes('the card links to it'), 'entry states the card links the plan body instead of pasting it');
-ok(E.includes('Do not paste the plan body into your reply'), 'entry forbids pasting the plan body');
+eq((PLAN_SECTION.match(/^\d+\. /gm) ?? []).length, 11, 'the entry set has its eleven numbered items');
+eq((E.match(/^\d+\. /gm) ?? []).length, 15, 'and the multitask section contributes exactly its four (11 + 4)');
+for (let n = 1; n <= 11; n++) ok(E.includes('\n' + n + '. '), 'entry item ' + n + ' is present');
+ok(E.includes('通过调用 ' + tick('create_plan') + ' 工具来呈现计划'), 'entry names create_plan as how a plan is presented');
+ok(E.includes('用 ' + tick('ask_user_question') + ' 向用户询问具体意图'), 'entry routes ambiguous intent through ask_user_question');
+ok(E.includes('可以通过 ' + tick('subagent') + ' 工具并行启动只读子代理进行探索'), 'entry names this harness subagent tool for read-only research');
+ok(E.includes('卡片会自动链接到它'), 'entry states the card links the plan body instead of pasting it');
+ok(E.includes('不要把计划正文直接粘贴到你的回复中'), 'entry forbids pasting the plan body');
 ok(E.includes('<mermaid_syntax>'), 'entry keeps the mermaid syntax block');
 ok(!E.includes('exit_plan_mode'), 'the entry no longer names a tool this deployment does not install');
-// 2026-10-24 (one plan section): the long delegation paragraph and the A1 rules
-// set left with the continuation. Rule 5 scopes subagents to read-only research,
-// and the only-way-out sentence moved INTO the entry set — with one section left
-// it is the only place the model can read it.
-ok(E.includes('explore with parallel read-only subagents'), 'entry scopes subagents to read-only research in rule 5');
-ok(!E.includes('may be used only to serve the plan'), 'the retired delegation paragraph stays out: rule 5 and the blanket prohibition cover subagents');
-// 2026-10-29: the blanket "supersedes any other instructions" was narrowed on
-// purpose -- three sections now coexist, so it may not cancel the marker rules.
-ok(E.includes('This overrides any other instruction that would have you change the system'), 'the write ban overrides other instructions');
-ok(E.includes('it does not override the mode-marker rules above'), 'and it is narrowed: it cannot cancel the marker rules');
-ok(E.includes('Only the user can change the mode'), 'the only-way-out sentence lives in the one section the model reads');
-ok(E.includes('Later feedback revises the plan'), 'and says what later feedback is: a revision, not a go-ahead');
-ok(E.includes('fold it into the plan document rather than executing'), 'feedback is folded into the document instead of executed');
-ok(E.includes('you MUST NOT make any edits'), 'entry keeps the blanket prohibition');
+ok(!E.includes('may be used only to serve the plan'), 'the retired delegation paragraph stays out');
+ok(E.includes('你绝不能进行任何允许情况之外的编辑或非只读操作'), 'the write ban is the section opening, and it is absolute');
+ok(E.includes('只有用户能够切换模式'), 'the only-way-out sentence lives in the one section the model reads');
+ok(E.includes('后续的反馈用于修订计划'), 'and says what later feedback is: a revision, not a go-ahead');
+ok(E.includes('将其整合到计划文档中，而不是直接执行'), 'feedback is folded into the document instead of executed');
+ok(E.includes('即使用户明确下达执行指令，也不构成批准'), 'an explicit order to execute is still not approval while the marker reads plan');
 
 // --- the retired continuation must not come back as a second section --------
 // Each line below used to be asserted against CONTINUE_PROMPT. That constant is
@@ -320,123 +301,83 @@ ok(!D.includes(CHECKLIST_HEADING), 'nor is the checklist heading');
 // prose paragraph ("an extra section is fine") and fixes the voice separately.
 // These lines assert the sketch's anchors, and that the retired hard rules did
 // not creep back in: absence is asserted, not merely left unasserted.
-const SHAPE_OPEN = 'Plan shape, roughly:';
-const SHAPE_CLOSE = 'calling the tool again creates a second file. A dispatched plan is closed: see item 12.';
+const SHAPE_OPEN = '计划的大致结构';
+const SHAPE_CLOSE = '再次调用工具会创建第二个文件。已派发的计划已关闭：见第 11 条。';
 eq(count(E, SHAPE_OPEN), 1, 'the plan shape is sketched once');
 eq(count(E, SHAPE_CLOSE), 1, 'and closed once');
 const SHAPE_AT = E.indexOf(SHAPE_OPEN);
 const DOC = E.slice(SHAPE_AT, E.indexOf(SHAPE_CLOSE) + SHAPE_CLOSE.length);
 ok(DOC.length > 200, 'the sketch is the real spec, not a stub');
-ok(SHAPE_AT > E.indexOf('11. Keep the plan proportional'), 'the sketch follows the numbered rules');
+ok(SHAPE_AT > E.indexOf(RULES_ANCHOR), 'the sketch follows the numbered rules');
 ok(SHAPE_AT < E.indexOf(prompts.UI_BLOCK_SENTENCE), 'and precedes the write exemption');
 // The two headings are still named, verbatim, once each.
 eq(count(E, OVERVIEW_HEADING), 1, 'the sketch names the design heading exactly once, verbatim');
 eq(count(E, DETAIL_HEADING), 1, 'the sketch names the detail heading exactly once, verbatim');
-// What replaced the two-section ceiling: a rough shape, plus permission to add
-// one more section when the change needs it. A fixed form is what got ignored.
-ok(DOC.includes('that is usually all a plan needs'), 'the sketch names the usual minimum');
-ok(DOC.includes('an extra section is fine'), 'one extra section is allowed when the change needs it');
-ok(DOC.includes('but should stay short'), 'while capping that extra section, and only it');
-ok(!DOC.includes('exactly two sections'), 'the two-section ceiling is gone');
-ok(!DOC.includes('no other ' + tick('##')), 'the no-other-heading ban is gone');
-ok(!DOC.includes('no sub-headings'), 'the no-sub-heading ban is gone');
-ok(!DOC.includes('never translated'), 'the headings are literal Chinese, so no translation rule is spelled out');
-// 2026-11-01 (plan-shape-overview-first): the section is 方案设计 now and its job
-// flipped from "one-line overview" to "the plan itself". The old phrase is what made
-// it read as a summary, so its absence is asserted, not just left unasserted. The
-// third check is the tooth: a section that drifts back to "keep it short" goes red.
-ok(
-	DOC.includes('the plan itself, not a summary of it'),
-	'the design section is the plan itself, never a summary of it'
-);
-ok(
-	DOC.includes('what the user will notice') && !DOC.includes('what will be different and what the user will notice'),
-	'the design section says what changes and what the user notices, not the retired one-line overview phrase'
-);
-ok(
-	DOC.includes('as specific as the change requires') && DOC.includes('there is no word limit on this section') && !DOC.includes('keep it short'),
-	'the design section carries no word limit and stays as specific as the change requires: "keep it short" must not come back'
-);
-ok(
-	DOC.includes('do not turn colloquial') && DOC.includes('the voice rule below still holds'),
-	'the design section keeps the one voice rule: plain, not colloquial'
-);
+ok(DOC.includes('长度视改动需求而定'), 'the sketch names the usual minimum');
+ok(DOC.includes('可以增加一个额外章节'), 'one extra section is allowed when the change needs it');
+ok(DOC.includes('但应保持简短'), 'while capping that extra section, and only it');
+ok(!DOC.includes('不超过两节'), 'the two-section ceiling is gone');
+ok(!DOC.includes('不要写太长'), 'the short-it-down nudge is gone');
+// 2026-12-08: the design section is 方案设计 and its job flipped from
+// "one-line overview" to "the plan itself". The old phrase is what made it read
+// as a summary, so its absence is asserted, not just left unasserted.
+ok(DOC.includes('这是计划本身，而不是计划摘要'), 'the design section is the plan itself, never a summary of it');
+ok(DOC.includes('说明具体会实现什么样的效果') && !DOC.includes('一两句概括改动'),
+	'the design section says what the change will achieve, not the retired one-line overview phrase');
+ok(DOC.includes('具体的篇幅视情况而定') && DOC.includes('表达清楚需求即可') && !DOC.includes('越短越好'),
+	'the design section has no word limit and stays as specific as the change requires');
+ok(DOC.includes('但不要口语化') && !DOC.includes('越口语越好'),
+	'the design section keeps the one voice rule: plain, not colloquial');
 // The detail section: one anchor per line, each with its own check.
-ok(DOC.includes('The anchors, one line each'), 'the detail section is one anchor per line');
-ok(!DOC.includes('at most eight'), 'the eight-line cap is gone');
+ok(DOC.includes('逐行给出锚点'), 'the detail section is one anchor per line');
+ok(!DOC.includes('最多八条'), 'the eight-line cap is gone');
 ok(DOC.includes(tick('file:line')), 'an anchor starts with file:line');
-ok(DOC.includes('what it is now → what it becomes'), 'an anchor names the change it makes');
-ok(DOC.includes('how to verify'), 'an anchor says how it is verified');
-// 2026-11-30: the detail section is written for the executor, so precision wins
-// over brevity there -- and it is explicitly NOT where the design goes.
-ok(DOC.includes('written for the executor, not for the reader'), 'the detail section says who it is for');
-ok(DOC.includes('aim for precision, not brevity'), 'and that precision beats brevity there');
-ok(DOC.includes('as long as the change requires'), 'so it may be as long as the change needs');
-ok(DOC.includes('It is not a place to put the design instead'), 'the design stays in 方案设计, not here');
-ok(DOC.includes('a thin 方案设计 that has offloaded its substance here is a failed plan'),
-	'and offloading the design into it is named as a failure');
-ok(!DOC.includes('never paste code'), 'the detail-section code-paste ban is gone');
-// The checklist is DATA, and the card prints its heading.
-ok(
-	DOC.includes('The execution checklist is part of the document: its own section in the body, one line per item'),
-	'the checklist is a section of the plan document, never a tool argument'
-);
-ok(DOC.includes('not a separate argument to the tool'), 'and the shape sentence says so outright');
-ok(!DOC.includes('the card renders as 执行清单'), 'the card no longer prints the checklist: the body carries it');
+ok(DOC.includes('说明现状 -> 改动后状态'), 'an anchor names the change it makes');
+ok(DOC.includes('以及如何验证'), 'an anchor says how it is verified');
+ok(DOC.includes('写给执行者看，而不是给读者看'), 'the detail section says who it is for');
+ok(DOC.includes('追求精确，而非简短'), 'and that precision beats brevity there');
+ok(DOC.includes('长度视改动需求而定'), 'so it may be as long as the change needs');
+ok(DOC.includes('不要把属于方案设计的内容放到这里'), 'the design stays in 方案设计, not here');
+ok(DOC.includes('这都是一份失败的计划'), 'and offloading the design into it is named as a failure');
+ok(!DOC.includes('永不贴代码'), 'the detail-section code-paste ban is gone');
+ok(DOC.includes('执行清单作为正文中的一个独立章节，每项占一行'),
+	'the checklist is a section of the plan document, never a tool argument');
 ok(!E.includes(CHECKLIST_HEADING), 'the prompt never asks for an execution checklist inside the body');
 // Revision stays a file edit, not a second plan.
-ok(DOC.includes('To change a plan that has not been dispatched yet, read and edit the file itself'), 'the sketch sends a revision to the file in place, and only to an undispatched plan');
-ok(DOC.includes('calling the tool again creates a second file'), 'the sketch says a second call makes a second file');
+ok(DOC.includes('要修改尚未派发的计划，请直接读取并编辑文件本身'), 'the sketch sends a revision to the file in place');
+ok(DOC.includes('再次调用工具会创建第二个文件'), 'the sketch says a second call makes a second file');
 // A dispatched plan is closed: the rule and the reason that makes it credible.
-// The reason is what keeps a later edit from turning the ban into a slogan the
-// model talks itself out of, so both halves are asserted separately (2026-12-03).
-ok(E.includes('A plan file whose frontmatter carries a dispatched stamp is closed'),
-	'entry forbids editing a dispatched plan');
-ok(E.includes('Dispatched for good and the two Build buttons never come back'),
-	'and gives the reason: the card stays Dispatched and the buttons never return');
-ok(E.includes('call create_plan again, and the new file gets its own card and its own buttons'),
-	'and names the way out: a new plan is a new file');
-ok(E.includes('unless that plan is already dispatched'),
-	'the re-display fallback is scoped to undispatched plans');
-ok(DOC.includes('A dispatched plan is closed: see item 12'),
-	'the shape paragraph points at item 12 instead of quietly contradicting it');
+ok(E.includes('frontmatter 中带有 dispatched 标记的计划文件已关闭'), 'entry forbids editing a dispatched plan');
+ok(E.includes('两个 Build 按钮再也不会出现'), 'and gives the reason: the card stays Dispatched and the buttons never return');
+ok(E.includes('新文件会获得自己的卡片和自己的按钮'), 'and names the way out: a new plan is a new file');
+ok(E.includes('除非该计划已经派发'), 'the re-display fallback is scoped to undispatched plans');
+ok(DOC.includes('已派发的计划已关闭：见第 11 条'), 'the shape paragraph points at item 11 instead of quietly contradicting it');
 ok(!E.includes(tick('[backend/src/foo.ts](backend/src/foo.ts)')), 'the markdown-link example left with the fixed spec');
-// The three optional trailing markers (不做/复用/前提) were part of the fixed
-// form and left with it; the sketch carries no replacement for them.
 for (const marker of ['不做：', '复用：', '前提：']) {
 	ok(!DOC.includes(marker), 'the optional decision marker left with the fixed spec: ' + marker);
 }
 ok(!E.includes('No emojis'), 'the no-emoji rule left with the fixed spec');
-ok(!E.includes('A small mermaid diagram beats a paragraph'), 'the diagram nudge left with the fixed spec');
 
-// --- the voice constraint (2026-10-24, planv4) ------------------------------
-// Concise is not colloquial: the one register rule the prompt carries, and the
-// replacement for the retired shape bans. Each phrase below is load-bearing.
-ok(E.includes('Language: plain and declarative'), 'the prompt pins the register: plain and declarative');
-ok(E.includes('Concise is not colloquial'), 'and says brevity does not license a spoken voice');
-ok(E.includes('state what is true and what will change'), 'the register is defined by what it states');
-for (const aside of ['no spoken asides', 'no rhetorical questions', 'no second-person chat', 'no hype']) {
+// --- the voice constraint (2026-12-08: Chinese wording) ---------------------
+// Concise is not colloquial: the one register rule the prompt carries. Each
+// phrase below is load-bearing, and the three colloquial tells stay named.
+ok(E.includes('语言风格：平实、陈述式'), 'the prompt pins the register: plain and declarative');
+ok(E.includes('简洁不等于口语化'), 'and says brevity does not license a spoken voice');
+ok(E.includes('只陈述事实和将要发生的变化'), 'the register is defined by what it states');
+for (const aside of ['不要出现口头插话', '反问句', '不要第二人称闲聊', '不要夸大宣传']) {
 	ok(E.includes(aside), 'the voice rule names it: ' + aside);
 }
 for (const marker of ['说白了', '其实', '你看']) {
 	ok(E.includes(marker), 'the colloquial tell is named: ' + marker);
 }
-
-// --- the eleven rules still each say their one thing ------------------------
-ok(E.includes('Write 不确定 rather than inventing a fact'), 'item 4 marks an unknown instead of inventing a fact');
-ok(E.includes('Never ask whether to start work'), 'item 3 forbids a start-work question');
-ok(E.includes('never ask where code lives'), 'item 3 says the codebase is looked up, not asked about');
-ok(
-	E.includes('several implementations would each change the plan significantly'),
-	'item 2 asks which implementation when the choice changes the plan'
-);
-ok(E.includes('A conversational yes approves nothing'), 'item 8: a yes in chat approves nothing');
-ok(
-	E.includes('Fold the confirmed decision into the plan and submit again'),
-	'item 8 folds the confirmation into the plan instead of starting work'
-);
-ok(E.includes('Do not use todo_write during planning'), 'item 9 keeps the checklist out of the planning pass');
-ok(E.includes('Keep the plan proportional to the request'), 'item 11 keeps the plan proportional');
+// --- the numbered rules the model acts on -----------------------------------
+ok(E.includes('不编造信息，进行推导时要有对应的依据'), 'item 5 marks an unknown instead of inventing a fact');
+ok(E.includes('亲自仔细调研相关的代码'), 'item 2 sends the model to the codebase itself');
+ok(E.includes('用 ' + tick('ask_user_question') + ' 向用户询问具体意图'), 'item 3 routes ambiguous intent through ask_user_question');
+ok(E.includes('对话中的「好的/同意」不代表批准执行'), 'item 8: a yes in chat approves nothing');
+ok(E.includes('将确认后的决定整合进计划并重新提交'), 'item 8 folds the confirmation into the plan instead of starting work');
+ok(E.includes('在规划阶段不要使用 ' + tick('todo_write')), 'item 9 keeps the checklist out of the planning pass');
+ok(E.includes('具体的篇幅视情况而定'), 'item 11 keeps the plan proportional');
 ok(!E.includes('this deployment does not install it'), 'the retired exit_plan_mode sentence stays out of the entry set');
 
 // ===========================================================================
@@ -495,50 +436,36 @@ eq(build.BUILD_TARGETS.multi, multiPrompt.MULTI_ID, 'the Build button and the mo
 
 ok(BASE.startsWith(OPENING), 'the multitask section opens with the heading that names its mode');
 ok(BASE.length > 0, 'the multitask section is found in the constant, not empty');
-ok(BASE.includes('NEVER await or sleep'), 'the section forbids waiting on a running worker');
-// 2026-11-16: the section is "delegate everything" now. These five sentences are
-// its spine, and each one is what the rewrite must keep: no self-work, one
-// exception and no second, end the turn, acceptance written into the dispatch,
-// and no self-review.
-ok(BASE.includes('这个模式下你不自己动手'), 'the section forbids doing the work in the foreground');
+ok(BASE.includes('绝不要在等待运行中的子代理完成时挂起或休眠'), 'the section forbids waiting on a running worker');
+ok(BASE.includes('你自己不亲自动手，把所有的事情委派给子代理'), 'the section forbids doing the work in the foreground');
 ok(BASE.includes('不需要工具的、或者记忆里已有答案的一句话问题，直接答'), 'the one exception is closed: no second way to work in the foreground');
 ok(BASE.includes('派完就停'), 'the section ends the turn after dispatching');
-ok(BASE.includes('验收条件写在派单里'), 'acceptance criteria are written into the dispatch, not after it');
-// --- 2026-11-29: the checklist travels in the prompt, not in a tool argument ---
-// This paragraph is the ONLY place the model is told how a checklist reaches a
-// worker now that lib/subagent-todos.js is gone. It sits right after the
-// acceptance-criteria paragraph on purpose: dispatch-time paperwork, one place.
-const TODO_PARA = '**每个 worker 开工前先有自己的 todo 清单。**';
-ok(BASE.includes(TODO_PARA), 'the worker-todo paragraph is in the multitask section');
-ok(BASE.includes('要求它先把这几条建成自己的 todo，再动手，做完一条勾一条'), 'it orders the worker to build its own list first and tick it off');
-ok(BASE.includes('`subagent_fork` 没有 todo 参数'), 'and says outright that subagent_fork has no todo parameter - there is no other channel');
-ok(BASE.indexOf(TODO_PARA) > BASE.indexOf('验收条件写在派单里') && BASE.indexOf(TODO_PARA) < BASE.indexOf('你不复核'),
-	'it sits between the acceptance-criteria paragraph and the no-self-review one');
-ok(BASE.includes('你不复核'), 'the coordinator does not re-check the worker by hand');
+// 2026-12-08: the dispatch-paperwork paragraph (acceptance criteria, the worker's
+// own todo list, no self-review) left the section. Its absence is asserted so a
+// later edit cannot quietly reintroduce a rule the section stopped making.
+ok(!BASE.includes('验收条件写在派单里'), 'the retired dispatch-paperwork paragraph stays out');
+ok(!BASE.includes('每个 worker 开工前先有自己的 todo 清单'), 'the retired worker-todo paragraph stays out');
+ok(!BASE.includes('你不复核'), 'the retired no-self-review paragraph stays out');
 ok(!BASE.includes('零次或一次调用'), 'the old "zero or one call" escape hatch is gone');
 ok(!BASE.includes('[section:'), 'extractor section tags never reach the prompt');
 ok(/\S$/.test(BASE), 'the section does not end mid-sentence');
-
-// --- v5/v6: what the memory paragraph is for, and what left the section ------
-// 2026-11-30: the three team paragraphs and the naming rule that rode on them are
-// gone. This mode hands work to `subagent_fork`, which already carries the
-// conversation, so "look at the roster first" no longer describes how it works.
-ok(BASE.includes('每个子代理只记得自己那一摊，整张项目图只在你这里，而你的上下文会被压缩'),
-	'the memory paragraph argues from the context only this agent holds');
+// --- what the memory paragraph is for ---------------------------------------
+ok(BASE.includes('对记忆的操作是你在 multitask 模式下唯一亲自负责的职责'),
+	'the memory paragraph names the one duty this agent keeps for itself');
 ok(!BASE.includes('子代理用完就散'), 'the retired "disbanded after use" sentence is gone');
 for (const retired of ['**先看队伍，再派活。**', '**复用看的是活的性质，不是任务的相似度。**',
 	'**队伍里的人各有各的用法。**', '**子代理的上下文是它自己的。**', '起名也按性质来']) {
 	ok(!BASE.includes(retired), 'the retired reuse paragraph is gone: ' + retired);
 }
 // The three paragraphs that replaced them, and what each one has to say.
-ok(BASE.includes('**派活用 ' + tick('subagent_fork') + '。**'), 'the fork paragraph names subagent_fork as the dispatch');
-ok(BASE.includes('子代理继承你到目前为止的上下文'), 'it says what the fork buys: the context is already there');
-ok(BASE.includes('只有在需要一份完全不受这段对话影响的活时才用它'), 'and when the spawn tool is the right one');
-ok(BASE.includes('**不要刻意追求并行。**'), 'the parallelism paragraph keeps its opening');
+ok(BASE.includes('因此派活要用 ' + tick('subagent_fork')), 'the fork paragraph names subagent_fork as the dispatch');
+ok(BASE.includes('这个工具派发的子代理具有你当前的全部上下文'), 'it says what the fork buys: the context is already there');
+ok(BASE.includes('相当于另一个你自己'), 'and what that makes the child: another you');
+	ok(BASE.includes('不要刻意追求并行。'), 'the parallelism paragraph keeps its opening');
 ok(BASE.includes('该模式的核心是把前台的连贯任务先放到后台'), 'it says the point is moving the work backstage');
-ok(BASE.includes('用subagent_fork把自己复制为一个 worker'), 'it names the fork as the way to do that');
+ok(BASE.includes('用 ' + tick('subagent_fork') + ' 把自己复制为一个 worker'), 'it names the fork as the way to do that');
 ok(BASE.includes('并行不是目标，把整段活挪出前台才是。'), 'and closes on the goal, not on parallelism');
-ok(BASE.includes('**派之前看一眼现在有谁在跑**'), 'the roster sentence survives as a before-you-dispatch step');
+ok(BASE.includes('派之前看一眼现在有谁在跑'), 'the roster sentence survives as a before-you-dispatch step');
 
 // --- the Agent Teams sentence is SPLICED per host, not baked in (v6) --------
 // The constant carries no board sentence at all, so a host without
@@ -559,7 +486,7 @@ eq(count(RULES_TEAM, BOARD_SENTENCE), 1, 'the merged team variant carries it exa
 eq(RULES_TEAM.split(BOARD_SENTENCE).join(''), RULES, 'stripping the tail reconstructs MODE_RULES byte for byte');
 const at = (text, anchor) => text.indexOf(anchor);
 ok(at(TEAM, BOARD_SENTENCE) > at(TEAM, ANCHOR_ROSTER), 'it lands right after the roster sentence it belongs to');
-ok(at(TEAM, BOARD_SENTENCE) < at(TEAM, '验收条件写在派单里'), 'and before the next paragraph resumes');
+	ok(at(TEAM, BOARD_SENTENCE) > at(TEAM, '派之前看一眼现在有谁在跑'), 'it lands inside the closing paragraph, right after the roster anchor');
 eq(count(BASE, ANCHOR_ROSTER), 1, 'the splice anchor is a single occurrence in the constant');
 eq(count(TEAM, ANCHOR_ROSTER), 1, 'and the splice did not duplicate it');
 
@@ -585,10 +512,10 @@ eq(promptsSource.split('spawn_teammate').length - 1, 0, 'prompts.js never names 
 // (2026-11-30: -2,463 of retire-work removed, +1,155 of fork-first text).
 const literal = RULES.replace(prompts.UI_BLOCK_SENTENCE, '${UI_BLOCK_SENTENCE}');
 const literalTeam = RULES_TEAM.replace(prompts.UI_BLOCK_SENTENCE, '${UI_BLOCK_SENTENCE}');
-eq(Buffer.byteLength(literal, 'utf8'), 13525, 'the constant is 13,525 bytes (0.7.0 memory rules): no board sentence baked in');
-eq(Buffer.byteLength(literalTeam, 'utf8'), 13679, 'the spliced text is 13,679 bytes');
-eq(Buffer.byteLength(BASE + MULTI_END, 'utf8'), 6506, 'the multitask section is 6,506 bytes of the constant');
-eq(Buffer.byteLength(TEAM + MULTI_END, 'utf8'), 6660, 'and 6,660 bytes spliced');
+	eq(Buffer.byteLength(literal, 'utf8'), 10393, 'the constant is 10,393 bytes (0.7.2 Chinese prompt): no board sentence baked in');
+	eq(Buffer.byteLength(literalTeam, 'utf8'), 10547, 'the spliced text is 10,547 bytes');
+	eq(Buffer.byteLength(BASE + MULTI_END, 'utf8'), 3841, 'the multitask section is 3,841 bytes of the constant');
+	eq(Buffer.byteLength(TEAM + MULTI_END, 'utf8'), 3995, 'and 3,995 bytes spliced');
 eq(count(literal, '${UI_BLOCK_SENTENCE}'), 1, 'exactly one substitution point is left in the literal');
 
 // ===========================================================================

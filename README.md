@@ -14,7 +14,12 @@ Cursor-like mode switching for [DeepSeek Harness](https://github.com/deepseek-ai
 - **Shared memory** — the main agent keeps the tree's notes in `.dsh/knowledge/<rootKey>/` (index + cards + `project.md`); subagents read, never write.
 - **`list_running_agent`** — a small companion to `list_agents` that lists only the children still running, so a parent with many finished children keeps a short answer.
 
-## What's new in 0.7.1
+## What's new in 0.7.2
+
+- **Plan and multitask prompts rewritten** — both mode sections are Chinese now and much shorter. Plan mode is one absolute ban plus eleven rules (understand the real need, research the code yourself, route ambiguity through `ask_user_question`, think through boundaries first, never invent facts, explore with read-only subagents, two ways to mount the card, only the user switches modes, no `todo_write` while planning, the card rules, and a dispatched plan is closed). The write exemption names the whole ui-block family, including `capture_page` / `list_pages`. Multitask now leads with the stage split: fork the blocking phase backstage, keep the foreground for the user, and treat memory as the one duty the coordinator keeps for itself.
+- **Plan marker line** — the injected rule now reads 只研讨方案，需要时写计划 rather than 只出计划.
+
+### 0.7.1
 
 - **Five work rules instead of four sections** — the resident workstyle now asks for understanding before acting (the user's real need, and the facts as they stand), acting on that understanding, maximum parallelism, a todo list during execution, and an answer where every line is traceable to a fact. The per-turn anchor was rewritten with it, and the subagent anchor says "任务与上下文" where the main agent's says "用户意图".
 
@@ -35,15 +40,15 @@ Cursor-like mode switching for [DeepSeek Harness](https://github.com/deepseek-ai
 **From the Web UI** — Settings → Plugins → Add plugin, and paste either:
 
 ```
-github:YukimuraSol/dsh-cursor-modes#v0.7.1
+github:YukimuraSol/dsh-cursor-modes#v0.7.2
 ```
 
-Pin the tag to take a fixed release; drop `#v0.7.1` to follow `main`. The package itself is not published to npm.
+Pin the tag to take a fixed release; drop `#v0.7.2` to follow `main`. The package itself is not published to npm.
 
 **From the CLI**
 
 ```bash
-dsh plugin --profile <your-profile> add github:YukimuraSol/dsh-cursor-modes#v0.7.1
+dsh plugin --profile <your-profile> add github:YukimuraSol/dsh-cursor-modes#v0.7.2
 ```
 
 Restart the instance afterwards — the Host half loads at boot.

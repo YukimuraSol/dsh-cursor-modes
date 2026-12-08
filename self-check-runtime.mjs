@@ -675,7 +675,7 @@ const enterMulti = await switchTo(teamAgent, 'multi');
 same(teamSession.appended, [{ type: MODE_RECORD, data: { mode: 'multi' } }], 'entering multi appends the same plugin record');
 ok((enterMulti.messages ?? []).some((m) => /The user switched this session to multitask mode\./.test(String(m?.content?.[0]?.text ?? ''))), 'entering multi carries the switch notice');
 eq(multiSection?.text({ agent: teamAgent }), '', 'and still empty inside multi mode: the rules are rendered once, by the constant');
-ok(MODE_RULES.includes('NEVER await or sleep'), 'the multitask rules are in the constant verbatim');
+	ok(MODE_RULES.includes('绝不要在等待运行中的子代理完成时挂起或休眠'), 'the multitask rules are in the constant verbatim');
 ok(!MODE_RULES.includes('spawn_teammate'), 'the board sentence names the task board, never spawn_teammate');
 eq(MODE_RULES.split('共享任务板').length - 1, 0, 'the constant carries NO board sentence: it is spliced per host');
 eq(withTeamTails(MODE_RULES).split('共享任务板').length - 1, 1, 'the splice adds it exactly once');
@@ -722,8 +722,8 @@ eq(modeMarkerText('multi', '4f5909b6').split('\n').length, 3, 'unit: a short cod
 // dropped the reuse clause and named the fork as the way to dispatch.
 eq(Buffer.byteLength(multiLines[1], 'utf8'), 237,
 	'unit: the multitask action line is 237 bytes');
-eq(Buffer.byteLength(modeMarkerText('plan').split('\n')[1], 'utf8'), 117,
-	'unit: the plan action line is 117 bytes');
+	eq(Buffer.byteLength(modeMarkerText('plan').split('\n')[1], 'utf8'), 141,
+	'unit: the plan action line is 141 bytes');
 // The appended clause is the third of the four places the checklist discipline is
 // said out loud (Build tail, mode rules, marker); its wording must not drift.
 ok(multiLines[1].endsWith('；派活时先让每个子代理把清单建成自己的 todo 再动手'),
@@ -940,9 +940,9 @@ installed.team_task_create = false;
 installed.create_ui_block = true;
 // The byte baselines the plan and the lead pin, on the literal as written.
 const PH = '$' + '{UI_BLOCK_SENTENCE}';
-eq(Buffer.byteLength(MODE_RULES.replace(UI_BLOCK_SENTENCE, PH), 'utf8'), 13525,
+	eq(Buffer.byteLength(MODE_RULES.replace(UI_BLOCK_SENTENCE, PH), 'utf8'), 10393,
 	'(d) the constant is 12,782 bytes: the board sentence is not baked in');
-eq(Buffer.byteLength(teamText.replace(UI_BLOCK_SENTENCE, PH), 'utf8'), 13679,
+	eq(Buffer.byteLength(teamText.replace(UI_BLOCK_SENTENCE, PH), 'utf8'), 10547,
 	'(d) the spliced text is 12,936 bytes');
 // And the whole prompts.js stays free of the retired tool name, so an old tail
 // cannot come back through the constant instead of the splice.
