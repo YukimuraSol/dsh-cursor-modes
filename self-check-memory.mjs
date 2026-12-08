@@ -21,11 +21,14 @@ import {
 	projectPrompt,
 	readIndexEntries,
 	readMemoryCard,
-	renderIndex
+	renderIndex,
+	countLineDelta,
+	diffIndexEntries,
+	renderIndexUpdate
 } from './lib/memory.js';
 import { memoryDirBlock } from './lib/memory-gate.js';
 import { makeMemoryInjector } from './lib/memory-inject.js';
-import { takeMemoryNotice, wireMemoryTools } from './lib/memory-tools.js';
+import { takeMemoryNotices, wireMemoryTools } from './lib/memory-tools.js';
 
 let passed = 0;
 const failures = [];
@@ -39,7 +42,8 @@ function ok(condition, label, detail) {
 	}
 }
 function eq(actual, expected, label) {
-	ok(actual === expected, label, 'expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(actual));
+	const same = actual === expected || JSON.stringify(actual) === JSON.stringify(expected);
+	ok(same, label, 'expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(actual));
 }
 
 const base = mkdtempSync(join(tmpdir(), 'dsh-memory-'));
@@ -147,49 +151,121 @@ mkdirSync(dir, { recursive: true });
 	eq(allowedShell, undefined, 'shell tools are outside this gate by design');
 }
 
-// --- 8. 注入：内容变了才注入，压缩丢了才补 ----------------------------------
+// --- 8. 注入：全文只在首次与压缩找回时下发，其余只发 diff -------------------
 {
 	const injectDir = join(base, '.dsh', 'knowledge', 'feedface');
 	mkdirSync(injectDir, { recursive: true });
 	const injectSession = { id: 'session-feedface-0000-4000-8000-000000000002', header: {}, surface: { nodes: [] }, eventAt: () => undefined };
-	const agent = { session: injectSession, cwd: base };
 	const hooks = new Map();
 	const host = { on: (key, fn) => { hooks.set(key, fn); return () => {}; }, get: () => undefined, logger: {} };
 	const inject = makeMemoryInjector(host, () => null);
+	// 更新摘要只有走过工具才会攒下来，所以每次变动都直接调工具的 execute。
+	const registered = new Map();
+	const agentTools = { register: (tool) => { registered.set(tool.name, tool); return () => {}; } };
+	const agent = { session: injectSession, cwd: base, ctx: { tools: agentTools } };
+	const toolHost = { on: (key, fn) => { hooks.set(key, fn); return () => {}; }, get: () => undefined, logger: {}, tools: agentTools };
+	wireMemoryTools(toolHost, () => null);
+	hooks.get('agent/created')({ agent });
+	const call = (name, args) => registered.get(name).execute(args, { agent, cwd: base });
 	const kinds = (messages) => messages.map((m) => m.source?.kind);
+	// 一条消息里的正文，拼起来看。
+	const textOf = (message) => (message.content ?? []).map((part) => String(part?.text ?? '')).join('');
+	const say = (messages) => textOf(messages[0] ?? {});
 
 	const first = await inject(agent, undefined);
-	eq(kinds(first).join(','), 'memory-index', 'the first step injects the memory index as resident context');
+	eq(kinds(first).join(','), 'memory-index', 'the first step injects the full memory index as resident context');
+	eq(first[0]?.source?.baseline, true, 'the full index is a baseline, so the compaction recheck can find it');
+	ok(textOf(first[0]).includes('<memory_index>'), 'the first message carries the whole index block');
 	const second = await inject(agent, undefined);
 	eq(second.length, 0, 'an unchanged index is not injected again');
 
-	addMemoryCard(injectDir, { index: 'probe', body: 'b' });
-	const third = await inject(agent, undefined);
-	eq(kinds(third).join(','), 'memory-index', 'a changed index is injected again');
+	const one = await call('add_memory', { index: '标题一', body: '第一行\n第二行' });
+	const added = await inject(agent, undefined);
+	eq(added.length, 1, 'an update is exactly ONE message, never a notice plus a full index');
+	eq(kinds(added).join(','), 'memory-index-diff', 'and that message is the diff, not the full index');
+	eq(added[0]?.source?.baseline, undefined, 'the diff is not a baseline, so the recheck cannot mistake it for one');
+	ok(say(added).includes('Added: 标题一'), 'the diff names the added entry', say(added));
+	ok(!say(added).includes('<memory_index>'), 'the diff does not re-print the whole index');
+	const quiet = await inject(agent, undefined);
+	eq(quiet.length, 0, 'with nothing new, the next step is quiet');
 
+	// 正文末尾追加一行：删 0 行、加 1 行。
+	const added2 = await call('add_memory', { index: '标题二', body: '乙' });
+	await inject(agent, undefined);
+	await call('edit_memory', { slug: added2.slug, body: '乙\n丙' });
+	const appended = await inject(agent, undefined);
+	eq(kinds(appended).join(','), 'memory-index-diff', 'a body change is a diff too');
+	ok(say(appended).includes('index 2: -0,+1'), 'appending a line reads -0,+1 at the entry position', say(appended));
+	ok(!say(appended).includes('Added') && !say(appended).includes('Deleted'), 'a body change is neither an add nor a delete');
+	// 只有三类行：改正文 / 改标题都走 index N: -a,+b，没有单独的「正文更新」行类型。
+	ok(!say(appended).includes('Updated'), 'there is no Updated line kind: a body edit is an index line, not an Updated line', say(appended));
+
+	// 换掉那一行：删 1 行、加 1 行。
+	await call('edit_memory', { slug: added2.slug, body: '乙\n丁' });
+	const replaced = await inject(agent, undefined);
+	ok(say(replaced).includes('index 2: -1,+1'), 'replacing a line reads -1,+1', say(replaced));
+	ok(!say(replaced).includes('Updated'), 'a retitle or rewrite never produces an Updated line either');
+
+	// 只改标题、正文没动：索引行换了一行，就是 -1,+1，不能报 -0,+0（那等于说这步什么都没改）。
+	await call('edit_memory', { slug: added2.slug, index: '标题二改' });
+	const retitled = await inject(agent, undefined);
+	eq(kinds(retitled).join(','), 'memory-index-diff', 'a retitle is a diff too');
+	ok(say(retitled).includes('index 2: -1,+1'), 'a retitle alone reads -1,+1, never -0,+0', say(retitled));
+	ok(!say(retitled).includes('-0,+0'), 'the retitle line never claims nothing changed');
+	ok(!say(retitled).includes('Updated'), 'a retitle is an index line, not an Updated line');
+
+	// 上一步的 diff 已经消化完，删除落在干净的一步上。
+	const drained = await inject(agent, undefined);
+	eq(drained.length, 0, 'the replace diff was drained by the next step');
+
+	// 删除：标题从删之前的那份索引里取。
+	const deleted = await call('edit_memory', { slug: one.slug, delete: true });
+	eq(deleted.deleted, true, 'the entry is gone from the index');
+	const removed = await inject(agent, undefined);
+	eq(kinds(removed).join(','), 'memory-index-diff', 'a delete is a diff');
+	ok(say(removed).includes('Deleted: 标题一'), 'the delete names the entry by its title', say(removed));
+
+	// 压缩之后全文被挤出 surface：重发整份，而不是补一段 diff。
 	const beforeCompact = await inject(agent, undefined);
-	eq(beforeCompact.length, 0, 'and then goes quiet again');
+	eq(beforeCompact.length, 0, 'still quiet before the compaction');
 	hooks.get('session/event')(injectSession, { type: 'compaction/end' });
 	const afterCompact = await inject(agent, undefined);
-	eq(kinds(afterCompact).join(','), 'memory-index', 'after compaction the missing index is reinjected');
+	eq(kinds(afterCompact).join(','), 'memory-index', 'after compaction the full index is reinjected');
+	eq(afterCompact[0]?.source?.baseline, true, 'and the reinjection is a baseline again');
+	ok(textOf(afterCompact[0]).includes('<memory_index>'), 'the reinjection is the whole index, not a diff');
 
 	writeFileSync(join(injectDir, 'project.md'), '这个对话在验证记忆系统。', 'utf8');
 	const withProject = await inject(agent, undefined);
 	eq(kinds(withProject).join(','), 'memory-project', 'project.md is injected once it exists');
 	ok(projectPrompt(injectDir)?.includes('这个对话在验证记忆系统'), 'the project prompt carries the file text');
-	const quiet = await inject(agent, undefined);
-	eq(quiet.length, 0, 'and an unchanged project.md is not re-injected');
+	const quietProject = await inject(agent, undefined);
+	eq(quietProject.length, 0, 'and an unchanged project.md is not re-injected');
 }
 
-// --- 9. 更新提示：add/edit 之后一次性取走 ----------------------------------
+// --- 9. 摘要队列、行数口径与索引渲染 ----------------------------------------
 {
-	ok(takeMemoryNotice('session-none') === undefined, 'no notice is pending for a session that did nothing');
+	eq(takeMemoryNotices('session-none').length, 0, 'no notice is pending for a session that did nothing');
+	eq(countLineDelta('a\nb', 'a\nb\nc'), { minus: 0, plus: 1 }, 'appending a line is -0,+1');
+	eq(countLineDelta('a\nb', 'a\nc'), { minus: 1, plus: 1 }, 'replacing a line is -1,+1');
+	eq(countLineDelta('a\nb', 'a\nb'), { minus: 0, plus: 0 }, 'an unchanged body is -0,+0 at the function level - the tool turns a title-only change into -1,+1 itself');
+
+	const before = [{ slug: 'a-1', index: '甲' }, { slug: 'b-2', index: '乙' }];
+	const after = [{ slug: 'a-1', index: '甲改' }, { slug: 'c-3', index: '丙' }];
+	const delta = diffIndexEntries(before, after);
+	eq(delta.changed.length, 1, 'diffIndexEntries reports the retitled entry');
+	eq(delta.added.join(','), '丙', 'diffIndexEntries reports the new entry by title');
+	eq(delta.deleted.join(','), '乙', 'diffIndexEntries reports the removed entry by title');
+
+	eq(renderIndexUpdate([]), undefined, 'no rows renders nothing rather than an empty block');
+	ok(renderIndexUpdate([{ kind: 'add', title: '丙' }]).includes('Added: 丙'), 'renderIndexUpdate renders an add row');
+
 	const parsed = parseIndex('- a-1234: 标题一\n- b-5678: 标题二\n');
 	eq(parsed.length, 2, 'parseIndex reads one entry per line');
 	eq(renderIndex([]).includes('(empty)'), true, 'an empty index renders a placeholder, not a blank string');
 	ok(memoryIndexPrompt(dir).includes('read_memory'), 'the injected index names the tool that reads a card');
 	eq(existsSync(dir), true, 'the memory directory exists');
 }
+
 
 rmSync(base, { recursive: true, force: true });
 
