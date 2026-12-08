@@ -14,7 +14,11 @@ Cursor-like mode switching for [DeepSeek Harness](https://github.com/deepseek-ai
 - **Shared memory** — the main agent keeps the tree's notes in `.dsh/knowledge/<rootKey>/` (index + cards + `project.md`); subagents read, never write.
 - **`list_running_agent`** — a small companion to `list_agents` that lists only the children still running, so a parent with many finished children keeps a short answer.
 
-## What's new in 0.7.4
+## What's new in 0.7.5
+
+- **Native compaction is back** — the three derived presets keep the shipped `@deepseek-ai/dsh-compaction-basic` row by default; the 9-section engine still ships in the package and mounts only when a deployment opts in with `compaction: { enabled: true }` in its profile. No switch on the settings card: the config block is deliberately not volatile, so the card has no control for it.
+
+### 0.7.4
 
 - **Paths are in the prompt now** — the injected memory index names its own absolute directory and says `project.md` belongs in it; the `<project_doc>` block names the file's own path; and the three memory tool descriptions each say cards live under `.dsh/knowledge/<tree code>/`. Without that, `project.md` had no route into the model's hands: it is maintained by plain `write` / `edit`, not by a memory tool.
 
@@ -48,15 +52,15 @@ Cursor-like mode switching for [DeepSeek Harness](https://github.com/deepseek-ai
 **From the Web UI** — Settings → Plugins → Add plugin, and paste either:
 
 ```
-github:YukimuraSol/dsh-cursor-modes#v0.7.4
+github:YukimuraSol/dsh-cursor-modes#v0.7.5
 ```
 
-Pin the tag to take a fixed release; drop `#v0.7.4` to follow `main`. The package itself is not published to npm.
+Pin the tag to take a fixed release; drop `#v0.7.5` to follow `main`. The package itself is not published to npm.
 
 **From the CLI**
 
 ```bash
-dsh plugin --profile <your-profile> add github:YukimuraSol/dsh-cursor-modes#v0.7.4
+dsh plugin --profile <your-profile> add github:YukimuraSol/dsh-cursor-modes#v0.7.5
 ```
 
 Restart the instance afterwards — the Host half loads at boot.
