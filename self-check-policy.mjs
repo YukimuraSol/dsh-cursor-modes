@@ -501,7 +501,7 @@ ok(BASE.includes('NEVER await or sleep'), 'the section forbids waiting on a runn
 // exception and no second, end the turn, acceptance written into the dispatch,
 // and no self-review.
 ok(BASE.includes('这个模式下你不自己动手'), 'the section forbids doing the work in the foreground');
-ok(BASE.includes('不需要工具的、或者记忆库里已有答案的一句话问题，直接答'), 'the one exception is closed: no second way to work in the foreground');
+ok(BASE.includes('不需要工具的、或者记忆里已有答案的一句话问题，直接答'), 'the one exception is closed: no second way to work in the foreground');
 ok(BASE.includes('派完就停'), 'the section ends the turn after dispatching');
 ok(BASE.includes('验收条件写在派单里'), 'acceptance criteria are written into the dispatch, not after it');
 // --- 2026-11-29: the checklist travels in the prompt, not in a tool argument ---
@@ -523,7 +523,7 @@ ok(/\S$/.test(BASE), 'the section does not end mid-sentence');
 // 2026-11-30: the three team paragraphs and the naming rule that rode on them are
 // gone. This mode hands work to `subagent_fork`, which already carries the
 // conversation, so "look at the roster first" no longer describes how it works.
-ok(BASE.includes('每个子代理只记得自己那一摊，整张项目图只在你这里，而你的上下文会被压缩。'),
+ok(BASE.includes('每个子代理只记得自己那一摊，整张项目图只在你这里，而你的上下文会被压缩'),
 	'the memory paragraph argues from the context only this agent holds');
 ok(!BASE.includes('子代理用完就散'), 'the retired "disbanded after use" sentence is gone');
 for (const retired of ['**先看队伍，再派活。**', '**复用看的是活的性质，不是任务的相似度。**',
@@ -585,10 +585,10 @@ eq(promptsSource.split('spawn_teammate').length - 1, 0, 'prompts.js never names 
 // (2026-11-30: -2,463 of retire-work removed, +1,155 of fork-first text).
 const literal = RULES.replace(prompts.UI_BLOCK_SENTENCE, '${UI_BLOCK_SENTENCE}');
 const literalTeam = RULES_TEAM.replace(prompts.UI_BLOCK_SENTENCE, '${UI_BLOCK_SENTENCE}');
-eq(Buffer.byteLength(literal, 'utf8'), 12782, 'the constant is 12,782 bytes: no board sentence baked in');
-eq(Buffer.byteLength(literalTeam, 'utf8'), 12936, 'the spliced text is 12,936 bytes');
-eq(Buffer.byteLength(BASE + MULTI_END, 'utf8'), 5763, 'the multitask section is 5,763 bytes of the constant');
-eq(Buffer.byteLength(TEAM + MULTI_END, 'utf8'), 5917, 'and 5,917 bytes spliced');
+eq(Buffer.byteLength(literal, 'utf8'), 13525, 'the constant is 13,525 bytes (0.7.0 memory rules): no board sentence baked in');
+eq(Buffer.byteLength(literalTeam, 'utf8'), 13679, 'the spliced text is 13,679 bytes');
+eq(Buffer.byteLength(BASE + MULTI_END, 'utf8'), 6506, 'the multitask section is 6,506 bytes of the constant');
+eq(Buffer.byteLength(TEAM + MULTI_END, 'utf8'), 6660, 'and 6,660 bytes spliced');
 eq(count(literal, '${UI_BLOCK_SENTENCE}'), 1, 'exactly one substitution point is left in the literal');
 
 // ===========================================================================

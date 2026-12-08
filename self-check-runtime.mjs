@@ -538,10 +538,10 @@ ok(500 < 501 && 501 < 502 && 502 < 600, 'the three orders sit cleanly before tea
 // regression this pins.
 eq(captured.commands.length, 0, 'no mode command registers at all');
 
-eq(captured.tools.length, 5, 'five tools register synchronously: create_plan, read_lints, codebase_search, and the merged manager\'s two');
+eq(captured.tools.length, 6, 'six tools register synchronously: create_plan, read_lints, codebase_search, read_memory (0.7.0), and the merged manager\'s two');
 const toolOf = (name) => captured.tools.find((entry) => entry.name === name);
 const planTool = toolOf('create_plan');
-same(captured.tools.map((entry) => entry.name).sort(), ['codebase_search', 'create_plan', 'list_running_agent', 'read_lints', 'subagent_archive'],
+same(captured.tools.map((entry) => entry.name).sort(), ['codebase_search', 'create_plan', 'list_running_agent', 'read_lints', 'read_memory', 'subagent_archive'],
 	'the model-facing tools this package owns, the merged manager included');
 eq(toolOf('request_more_edits'), undefined, 'the quota request tool is gone with the quota mechanism (2026-11-16)');
 
@@ -567,7 +567,7 @@ same(Object.keys(counts).sort(), [
 eq(counts['agent/pre-step'], 2, 'agent/pre-step: the modes, then the manager');
 eq(counts['tools/post-execute'], 2, 'tools/post-execute: the modes, then the manager');
 eq(counts['tools/change'], 2, 'tools/change: the manager wrap retry + tool-shadows resync');
-eq(counts['agent/created'], 1, 'agent/created: tool-shadows attaches per-agent descriptions');
+eq(counts['agent/created'], 2, 'agent/created: tool-shadows attaches per-agent descriptions, memory-tools mounts add/edit on a main agent');
 ok(counts['agent/inbox/claimed'] === undefined, 'no agent/inbox/claimed: the quota wake observer is gone');
 ok(counts['agent/inbox/inserted'] === undefined, 'no agent/inbox/inserted: the commit lives in agent/pre-step now');
 const preExecute = captured.handlers.get('tools/pre-execute');
@@ -641,7 +641,7 @@ eq(planSection?.text({ agent }), MODE_RULES, 'default mode already renders the w
 const enter = await switchTo(agent, 'plan');
 same(session.appended, [{ type: MODE_RECORD, data: { mode: 'plan' } }], 'entering appends ONE plugin:cursormodes/state record, not the legacy pair');
 const enterTexts = (enter.messages ?? []).map((m) => (m.content ?? []).map((c) => c.text).join(''));
-eq(enterTexts.length, 2, 'the entry step carries the user message and one switch notice');
+eq(enterTexts.length, 3, 'the entry step carries the user message, one switch notice, and the resident memory index (0.7.0)');
 eq(enterTexts[1], 'The user switched this session to plan mode.', 'the notice says which mode it entered');
 eq(planSection?.text({ agent }), MODE_RULES, 'plan mode renders the same constant, not a plan-only set');
 // A request header makes the mode "told". The bytes must not move for that either:
@@ -673,7 +673,7 @@ const teamAgent = makeAgent(teamSession);
 eq(multiSection?.text({ agent: teamAgent }), '', 'the second policy section is empty outside multi mode');
 const enterMulti = await switchTo(teamAgent, 'multi');
 same(teamSession.appended, [{ type: MODE_RECORD, data: { mode: 'multi' } }], 'entering multi appends the same plugin record');
-matches((enterMulti.messages ?? []).at(-1)?.content?.[0]?.text, /The user switched this session to multitask mode\./, 'entering multi carries the switch notice');
+ok((enterMulti.messages ?? []).some((m) => /The user switched this session to multitask mode\./.test(String(m?.content?.[0]?.text ?? ''))), 'entering multi carries the switch notice');
 eq(multiSection?.text({ agent: teamAgent }), '', 'and still empty inside multi mode: the rules are rendered once, by the constant');
 ok(MODE_RULES.includes('NEVER await or sleep'), 'the multitask rules are in the constant verbatim');
 ok(!MODE_RULES.includes('spawn_teammate'), 'the board sentence names the task board, never spawn_teammate');
@@ -709,23 +709,24 @@ function sameMarker(actual, mode, label) {
 		label + ' — got ' + show(actual),
 	);
 }
-// The 记忆库 line exists only when a short code is supplied (sits right above
-// the trailing workstyle recency anchor).
-const multiNoShort = modeMarkerText('multi').split('\n');
-const multiWithShort = modeMarkerText('multi', '4f5909b6').split('\n');
-eq(multiNoShort.length, 3, 'unit: without a short code the marker has three lines (tag + rule + workstyle anchor)');
-eq(multiWithShort.length, 4, 'unit: with a short code the marker has four lines (tag + rule + 记忆库 + workstyle anchor)');
-eq(multiWithShort[2], '记忆库：.dsh/knowledge/4f5909b6/', 'unit: a short code puts the 记忆库 line as line 3');
-eq(multiWithShort[3], WORKSTYLE_MARKER_LINE, 'unit: workstyle recency anchor sits right below 记忆库');
+// 2026-12-08 (0.7.0): the marker is THREE lines in every mode. The memory
+// directory line is gone — the memory index and project.md are injected as
+// their own resident context, so naming a path here was a second copy of
+// something the model already had (and one that cannot be right: the path
+// follows the session TREE, not the session that writes the marker).
+const multiLines = modeMarkerText('multi').split('\n');
+eq(multiLines.length, 3, 'unit: the marker has three lines (tag + rule + workstyle anchor)');
+eq(multiLines[2], WORKSTYLE_MARKER_LINE, 'unit: the workstyle anchor is line 3, with no memory line above it');
+eq(modeMarkerText('multi', '4f5909b6').split('\n').length, 3, 'unit: a short code no longer adds a line');
 // The action line's byte budget: 227 bytes after the 2026-11-30 change, which
 // dropped the reuse clause and named the fork as the way to dispatch.
-eq(Buffer.byteLength(multiNoShort[1], 'utf8'), 227,
-	'unit: the multitask action line is 227 bytes');
+eq(Buffer.byteLength(multiLines[1], 'utf8'), 237,
+	'unit: the multitask action line is 237 bytes');
 eq(Buffer.byteLength(modeMarkerText('plan').split('\n')[1], 'utf8'), 117,
 	'unit: the plan action line is 117 bytes');
 // The appended clause is the third of the four places the checklist discipline is
 // said out loud (Build tail, mode rules, marker); its wording must not drift.
-ok(multiNoShort[1].endsWith('；派活时先让每个子代理把清单建成自己的 todo 再动手'),
+ok(multiLines[1].endsWith('；派活时先让每个子代理把清单建成自己的 todo 再动手'),
 	'unit: the multitask action line ends with the build-your-own-todo clause');
 ok(modeMarkerText('plan').split('\n')[1].includes('todo') === false, 'unit: plan mode action line carries no todo clause (its delegation is read-only research)');
 /** Mimic the loop: the messages a step returned are the next step's history. */
@@ -939,9 +940,9 @@ installed.team_task_create = false;
 installed.create_ui_block = true;
 // The byte baselines the plan and the lead pin, on the literal as written.
 const PH = '$' + '{UI_BLOCK_SENTENCE}';
-eq(Buffer.byteLength(MODE_RULES.replace(UI_BLOCK_SENTENCE, PH), 'utf8'), 12782,
+eq(Buffer.byteLength(MODE_RULES.replace(UI_BLOCK_SENTENCE, PH), 'utf8'), 13525,
 	'(d) the constant is 12,782 bytes: the board sentence is not baked in');
-eq(Buffer.byteLength(teamText.replace(UI_BLOCK_SENTENCE, PH), 'utf8'), 12936,
+eq(Buffer.byteLength(teamText.replace(UI_BLOCK_SENTENCE, PH), 'utf8'), 13679,
 	'(d) the spliced text is 12,936 bytes');
 // And the whole prompts.js stays free of the retired tool name, so an old tail
 // cannot come back through the constant instead of the splice.

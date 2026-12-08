@@ -11,9 +11,16 @@ Cursor-like mode switching for [DeepSeek Harness](https://github.com/deepseek-ai
 - **Per-mode tool policy** — the tool catalog changes with the mode; prompts are kept stable for request-cache reuse.
 - **Multitask mode** — a delegation mode: everything that needs a tool or an edit goes to a background worker, the foreground only answers, dispatches and reports back. There is no call quota to run out of.
 - **Checklist handover** — the plan's execution checklist is a section of the plan body; the child is told its starting checklist once, in its first turn, through the prompt and the mode marker (the official tools have no `todos` argument).
+- **Shared memory** — the main agent keeps the tree's notes in `.dsh/knowledge/<rootKey>/` (index + cards + `project.md`); subagents read, never write.
 - **`list_running_agent`** — a small companion to `list_agents` that lists only the children still running, so a parent with many finished children keeps a short answer.
 
-## What's new in 0.6.3
+## What's new in 0.7.0
+
+- **Shared memory per conversation tree** — a main agent keeps notes in `<workspace>/.dsh/knowledge/<rootKey>/`: a one-line index that rides in context all the time, one file per entry for the substance, and a `project.md` for the tree's standing norms. The tree is shared downward — a subagent and a fork read the same folder.
+- **Three memory tools, one permission line** — `read_memory` is mounted for everyone; `add_memory` / `edit_memory` are mounted on main agents only, so a child's catalog has no way to write. Editing a card by hand through `write`/`edit` is blocked and points back at the tools; `project.md` in that folder is deliberately exempt.
+- **Survives compaction** — after a compaction drops the injected index out of the surface, the next step puts it back. The mode marker lost its memory-directory line accordingly: the path lives in the injection now, not in a line written from one session id.
+
+### 0.6.3
 
 - **Local code search** — `codebase_search` indexes the workspace into a local SQLite FTS5 database (built-in `node:sqlite`, no extra dependency) and answers by concept, with camelCase/snake_case symbols split into BM25-weighted tokens. Incremental by `mtime + size`; build output and dependency dirs are skipped at any depth, DSH runtime dirs only when the search root is `DSH_HOME`.
 - **Post-edit diagnostics** — a syntax check runs after every `write`/`edit`, and `read_lints` checks files or directories on demand. Three consecutive failures on one file trip a circuit breaker that tells the agent to stop and re-read instead of patching blindly.
@@ -24,15 +31,15 @@ Cursor-like mode switching for [DeepSeek Harness](https://github.com/deepseek-ai
 **From the Web UI** — Settings → Plugins → Add plugin, and paste either:
 
 ```
-github:YukimuraSol/dsh-cursor-modes#v0.6.3
+github:YukimuraSol/dsh-cursor-modes#v0.7.0
 ```
 
-Pin the tag to take a fixed release; drop `#v0.6.3` to follow `main`. The package itself is not published to npm.
+Pin the tag to take a fixed release; drop `#v0.7.0` to follow `main`. The package itself is not published to npm.
 
 **From the CLI**
 
 ```bash
-dsh plugin --profile <your-profile> add github:YukimuraSol/dsh-cursor-modes#v0.6.3
+dsh plugin --profile <your-profile> add github:YukimuraSol/dsh-cursor-modes#v0.7.0
 ```
 
 Restart the instance afterwards — the Host half loads at boot.
