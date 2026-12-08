@@ -9,6 +9,7 @@ import {
 	WORKSTYLE_SECTION_NAME,
 	wireWorkstyle
 } from './lib/workstyle.js';
+import { WORKSTYLE_MARKER_LINE } from './lib/state.js';
 import {
 	TODO_REMIND_INTERVAL,
 	TODO_REMINDER_SOURCE_KIND,
@@ -60,21 +61,54 @@ check(
 		&& !WORKSTYLE_PROMPT.includes('仅适用于允许动手的上下文'),
 	'workstyle uses universal opening without mode-exemption preamble'
 );
+// 2026-12-08 (0.7.1): the four sections became five rules, and the assertions
+// moved with them — they pin the new wording, not the retired one.
 check(
-	WORKSTYLE_PROMPT.includes('先判任务预算与期望深度')
-		&& WORKSTYLE_PROMPT.includes('不要盲目追求最大化细致化'),
-	'workstyle opens section 1 with task budget / expected depth judgement'
+	WORKSTYLE_PROMPT.includes('先建立理解，再执行')
+		&& WORKSTYLE_PROMPT.includes('推断出可以让用户满意的执行深度')
+		&& WORKSTYLE_PROMPT.includes('构建起周全的理解体系'),
+	'workstyle opens with the two layers of understanding (user intent, current facts)'
 );
-check(WORKSTYLE_PROMPT.includes('Promise.all'), 'workstyle mentions PTC Promise.all batching');
-check(WORKSTYLE_PROMPT.includes('最大化并行调用'), 'workstyle includes section 4 parallel calls');
 check(
-	WORKSTYLE_PROMPT.includes('todo_write')
-		&& WORKSTYLE_PROMPT.includes('执行类任务先建 Todo')
-		&& WORKSTYLE_PROMPT.includes('禁止积压多步 todo 一次性勾完'),
-	'workstyle encourages todo_write for execution tasks and forbids batch-completing backlog'
+	WORKSTYLE_PROMPT.includes('带着理解执行')
+		&& WORKSTYLE_PROMPT.includes('不需要再额外做信息调研')
+		&& WORKSTYLE_PROMPT.includes('就停止并回报用户'),
+	'workstyle acts on that understanding directly, and stops only on a real contradiction'
 );
-check(WORKSTYLE_PROMPT.includes('codebase_search') && WORKSTYLE_PROMPT.includes('read_lints'), 'workstyle references codebase_search & read_lints');
-check(WORKSTYLE_PROMPT.includes('连续尝试修复 3 次') && WORKSTYLE_PROMPT.includes('意外改动保护'), 'workstyle includes 3-strike breaker & unexpected edit guard');
+check(
+	WORKSTYLE_PROMPT.includes('最大化并行调用')
+		&& WORKSTYLE_PROMPT.includes('run_code')
+		&& WORKSTYLE_PROMPT.includes('省下将来的一整轮'),
+	'workstyle asks for maximum parallelism, PTC batching included'
+);
+check(
+	WORKSTYLE_PROMPT.includes('todo list')
+		&& WORKSTYLE_PROMPT.includes('时时跟进'),
+	'workstyle keeps a todo list through the execution phase'
+);
+check(
+	WORKSTYLE_PROMPT.includes('事实依据')
+		&& WORKSTYLE_PROMPT.includes('有迹可循'),
+	'workstyle makes every claim accountable to a fact'
+);
+check(
+	['### 1.', '### 2.', '### 3.', '### 4.', '### 5.']
+		.every((head, i, all) => WORKSTYLE_PROMPT.includes(head)
+			&& (i === 0 || WORKSTYLE_PROMPT.indexOf(head) > WORKSTYLE_PROMPT.indexOf(all[i - 1]))),
+	'workstyle carries all five sections, in order'
+);
+// The injected recency anchor is the user's own wording: pinned verbatim.
+check(
+	WORKSTYLE_MARKER_LINE.startsWith('请严格按照 <workstyle> 完成任务：')
+		&& WORKSTYLE_MARKER_LINE.includes('仔细理解用户意图')
+		&& WORKSTYLE_MARKER_LINE.includes('建立整体大局理解')
+		&& WORKSTYLE_MARKER_LINE.includes('思考边界情况')
+		&& WORKSTYLE_MARKER_LINE.includes('遇到问题优先自己思考')
+		&& WORKSTYLE_MARKER_LINE.includes('单步内最大化工具调用')
+		&& WORKSTYLE_MARKER_LINE.includes('禁止积压')
+		&& WORKSTYLE_MARKER_LINE.includes('明确范围与主线'),
+	'the marker anchor keeps the user-authored injection wording'
+);
 check(!/\$HOME|won't|cannot|refuse/i.test(WORKSTYLE_PROMPT), 'workstyle contains no refusal boilerplate');
 
 let registeredSection = null;
@@ -258,12 +292,14 @@ for (let i = 0; i < TODO_REMIND_INTERVAL + 1; i++) {
 
 // Subagent workstyle anchor wording & delivery gating
 check(
-	!SUBAGENT_WORKSTYLE_LINE.includes('根据用户意图决定执行深度')
-		&& SUBAGENT_WORKSTYLE_LINE.includes('预算预期')
-		&& SUBAGENT_WORKSTYLE_LINE.includes('禁止将相互无依赖关系的调用分散多轮')
-		&& SUBAGENT_WORKSTYLE_LINE.includes('禁止积压多步 todo 一次性勾完')
-		&& SUBAGENT_WORKSTYLE_LINE.includes('不得过度调查，也不过度验证'),
-	'subagent workstyle anchor omits user-intent clause and keeps execution + anti-over-investigation clauses'
+	!SUBAGENT_WORKSTYLE_LINE.includes('用户意图')
+		&& SUBAGENT_WORKSTYLE_LINE.includes('任务与上下文')
+		&& SUBAGENT_WORKSTYLE_LINE.includes('建立整体大局理解')
+		&& SUBAGENT_WORKSTYLE_LINE.includes('思考边界情况')
+		&& SUBAGENT_WORKSTYLE_LINE.includes('单步内最大化工具调用')
+		&& SUBAGENT_WORKSTYLE_LINE.includes('禁止积压')
+		&& SUBAGENT_WORKSTYLE_LINE.includes('明确范围与主线'),
+	'subagent workstyle anchor swaps user intent for the task itself and keeps the understanding / parallelism / todo / scope clauses'
 );
 const agentMsgNotice = subagentWorkstyleNotice({
 	kind: 'enter',

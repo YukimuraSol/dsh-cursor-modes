@@ -14,7 +14,11 @@ Cursor-like mode switching for [DeepSeek Harness](https://github.com/deepseek-ai
 - **Shared memory** — the main agent keeps the tree's notes in `.dsh/knowledge/<rootKey>/` (index + cards + `project.md`); subagents read, never write.
 - **`list_running_agent`** — a small companion to `list_agents` that lists only the children still running, so a parent with many finished children keeps a short answer.
 
-## What's new in 0.7.0
+## What's new in 0.7.1
+
+- **Five work rules instead of four sections** — the resident workstyle now asks for understanding before acting (the user's real need, and the facts as they stand), acting on that understanding, maximum parallelism, a todo list during execution, and an answer where every line is traceable to a fact. The per-turn anchor was rewritten with it, and the subagent anchor says "任务与上下文" where the main agent's says "用户意图".
+
+### 0.7.0
 
 - **Shared memory per conversation tree** — a main agent keeps notes in `<workspace>/.dsh/knowledge/<rootKey>/`: a one-line index that rides in context all the time, one file per entry for the substance, and a `project.md` for the tree's standing norms. The tree is shared downward — a subagent and a fork read the same folder.
 - **Three memory tools, one permission line** — `read_memory` is mounted for everyone; `add_memory` / `edit_memory` are mounted on main agents only, so a child's catalog has no way to write. Editing a card by hand through `write`/`edit` is blocked and points back at the tools; `project.md` in that folder is deliberately exempt.
@@ -31,15 +35,15 @@ Cursor-like mode switching for [DeepSeek Harness](https://github.com/deepseek-ai
 **From the Web UI** — Settings → Plugins → Add plugin, and paste either:
 
 ```
-github:YukimuraSol/dsh-cursor-modes#v0.7.0
+github:YukimuraSol/dsh-cursor-modes#v0.7.1
 ```
 
-Pin the tag to take a fixed release; drop `#v0.7.0` to follow `main`. The package itself is not published to npm.
+Pin the tag to take a fixed release; drop `#v0.7.1` to follow `main`. The package itself is not published to npm.
 
 **From the CLI**
 
 ```bash
-dsh plugin --profile <your-profile> add github:YukimuraSol/dsh-cursor-modes#v0.7.0
+dsh plugin --profile <your-profile> add github:YukimuraSol/dsh-cursor-modes#v0.7.1
 ```
 
 Restart the instance afterwards — the Host half loads at boot.
