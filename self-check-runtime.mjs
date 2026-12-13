@@ -416,10 +416,8 @@ same(captured.injects, [
 	// without llm must not cost the other two).
 	['tools'],
 	['tools', 'llm'],
-	['tools', 'sessionProjections'],
-	// 2026-12-05: scoped tool-description shadows
-	['tools', 'agents', 'agentPresets']
-], 'the eleven inject groups are exactly the documented ones');
+	['tools', 'sessionProjections']
+], 'the ten inject groups are exactly the documented ones');
 same(captured.injectedWith, ['subagents'], 'the fork provider owns the first inject: the presets it feeds are derived straight after');
 same(captured.injects[2], ['llm', 'systemPrompt', 'sessionProjections', 'tools'], 'the mode wiring keeps its own group behind workingDirectory');
 ok(!captured.injects[2].includes('subagents'), 'the mode wiring itself never requires the subagent service');
@@ -559,17 +557,16 @@ eq(toolOf('request_more_edits'), undefined, 'the quota request tool is gone with
 const counts = Object.fromEntries([...captured.handlers].map(([key, list]) => [key, list.length]));
 same(Object.keys(counts).sort(), [
 	'agent/created',
-	'agent/disposed',
 	'agent/pre-step',
 	'session/event',
 	'tools/change',
 	'tools/post-execute',
 	'tools/pre-execute'
-], 'exactly seven hook keys (modes + manager + tool-shadows): ' + show(Object.keys(counts).sort()));
+], 'exactly six hook keys (modes + manager, tool-shadows retired): ' + show(Object.keys(counts).sort()));
 eq(counts['agent/pre-step'], 2, 'agent/pre-step: the modes, then the manager');
 eq(counts['tools/post-execute'], 2, 'tools/post-execute: the modes, then the manager');
-eq(counts['tools/change'], 2, 'tools/change: the manager wrap retry + tool-shadows resync');
-eq(counts['agent/created'], 2, 'agent/created: tool-shadows attaches per-agent descriptions, memory-tools mounts add/edit on a main agent');
+eq(counts['tools/change'], 1, 'tools/change: the manager wrap retry');
+eq(counts['agent/created'], 1, 'agent/created: memory-tools mounts add/edit on a main agent');
 ok(counts['agent/inbox/claimed'] === undefined, 'no agent/inbox/claimed: the quota wake observer is gone');
 ok(counts['agent/inbox/inserted'] === undefined, 'no agent/inbox/inserted: the commit lives in agent/pre-step now');
 const preExecute = captured.handlers.get('tools/pre-execute');
@@ -605,7 +602,7 @@ async function switchTo(targetAgent, target, message = { role: 'user', source: {
 	return preStep({ agent: targetAgent, signal: { aborted: false } }, async () => ({ kind: 'allow', messages: [message] }));
 }
 
-eq(captured.effects, 5, 'both bridge groups, the memory routes, tool-shadows, and codebase-index cleanup mount through effect()');
+eq(captured.effects, 4, 'both bridge groups, the memory routes, and codebase-index cleanup mount through effect()');
 eq(captured.routes.length, 9, 'nine HTTP routes register (build + plan-state + 4 switch + 3 settings card)');
 ok(captured.routes.every((route) => route.kind === 'exact'), 'exact paths only');
 ok(captured.routes.every((route) => String(route.path).startsWith('/api/dsh-cursor-modes/')), 'every route is under the merged prefix');
