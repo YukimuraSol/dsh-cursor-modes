@@ -504,7 +504,7 @@ const keyBox = (tree) => inputs(tree).find((node) => node.props.type === 'passwo
 	const zhKeys = Object.keys(dicts.zh).sort();
 	const enKeys = Object.keys(dicts.en).sort();
 	eq(zhKeys, enKeys, 'both dictionaries carry the same keys, so no card falls back to a raw key');
-	eq(enKeys.length, 54, 'the namespace has the fifty-four keys the four seats read');
+	eq(enKeys.length, 69, 'the namespace has the sixty-nine keys the four seats and the 会话记忆 section read');
 	const zhFile = JSON.parse(readFileSync(resolve(here, 'locale', 'zh.json'), 'utf8'));
 	const enFile = JSON.parse(readFileSync(resolve(here, 'locale', 'en.json'), 'utf8'));
 	const entries = (object) => Object.keys(object).sort().map((key) => [key, object[key]]);
@@ -513,7 +513,7 @@ const keyBox = (tree) => inputs(tree).find((node) => node.props.type === 'passwo
 	const source = readFileSync(resolve(here, 'lib', 'client.js'), 'utf8');
 	const asked = [...source.matchAll(/"(settings\.[A-Za-z0-9.]+)"/g)]
 		.map((match) => match[1])
-		.filter((key) => key !== 'settings.plugins.tab');
+		.filter((key) => key !== 'settings.plugins.tab' && key !== 'settings.section');
 	const used = [...new Set(asked)].sort();
 	ok(used.length >= 30, 'the scan really finds the settings.* keys the card asks for');
 	eq(used.filter((key) => !(key in dicts.zh)), [], 'every settings.* key the card asks for exists in Chinese');

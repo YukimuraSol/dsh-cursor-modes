@@ -888,12 +888,12 @@ if (clientSpec !== null) {
 		}
 	};
 	client.apply(clientCtx);
-	eq(registered.map((entry) => entry.options.name).sort(), ['conversation.chat.node', 'conversation.chat.turnTail', 'conversation.input.left', 'settings.plugins.tab'], 'the merged client takes four seats, including the switch-notice row');
+	eq(registered.map((entry) => entry.options.name).sort(), ['conversation.chat.node', 'conversation.chat.turnTail', 'conversation.input.left', 'settings.plugins.tab', 'settings.section'], 'the merged client takes five seats: the four older ones plus the 会话记忆 settings section');
 	eq(localeCall.namespace, 'cursorModes', 'the two retired dictionaries merged into one namespace');
 	const zh = localeCall.dictionaries.zh;
 	const en = localeCall.dictionaries.en;
 	eq(Object.keys(zh).sort(), Object.keys(en).sort(), 'both dictionaries carry the same keys, so no card falls back to a raw key');
-	eq(Object.keys(en).length, 54, 'the merged dictionary has the fifty-four keys the four cards read');
+	eq(Object.keys(en).length, 74, 'the merged dictionary has the seventy-four keys the four cards and the memory section read');
 	eq(en['card.expand'], 'Show full plan', 'the English expand label');
 	eq(en['card.view'], 'View Plan', 'the English view label');
 	eq(en['card.buildMulti'], 'Build in Multi', 'the English label of the left Build button');

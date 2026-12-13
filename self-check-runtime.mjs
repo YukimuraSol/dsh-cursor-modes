@@ -409,6 +409,8 @@ same(captured.injects, [
 	['settings'],
 	['webServer', 'agents'],
 	['webServer', 'settings'],
+	// 2026-12-09: the 会话记忆 settings section's three read-only routes.
+	['webServer', 'workspaceRegistry'],
 	// 0.4.0: the merged subagent manager's two groups, mounted at the end of apply,
 	// plus the catalog tool's own group (it needs llm by definition, and a host
 	// without llm must not cost the other two).
@@ -417,7 +419,7 @@ same(captured.injects, [
 	['tools', 'sessionProjections'],
 	// 2026-12-05: scoped tool-description shadows
 	['tools', 'agents', 'agentPresets']
-], 'the ten inject groups are exactly the documented ones');
+], 'the eleven inject groups are exactly the documented ones');
 same(captured.injectedWith, ['subagents'], 'the fork provider owns the first inject: the presets it feeds are derived straight after');
 same(captured.injects[2], ['llm', 'systemPrompt', 'sessionProjections', 'tools'], 'the mode wiring keeps its own group behind workingDirectory');
 ok(!captured.injects[2].includes('subagents'), 'the mode wiring itself never requires the subagent service');
@@ -603,7 +605,7 @@ async function switchTo(targetAgent, target, message = { role: 'user', source: {
 	return preStep({ agent: targetAgent, signal: { aborted: false } }, async () => ({ kind: 'allow', messages: [message] }));
 }
 
-eq(captured.effects, 4, 'both bridge groups, tool-shadows, and codebase-index cleanup mount through effect()');
+eq(captured.effects, 5, 'both bridge groups, the memory routes, tool-shadows, and codebase-index cleanup mount through effect()');
 eq(captured.routes.length, 9, 'nine HTTP routes register (build + plan-state + 4 switch + 3 settings card)');
 ok(captured.routes.every((route) => route.kind === 'exact'), 'exact paths only');
 ok(captured.routes.every((route) => String(route.path).startsWith('/api/dsh-cursor-modes/')), 'every route is under the merged prefix');

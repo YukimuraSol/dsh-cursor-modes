@@ -13,8 +13,23 @@ Cursor-like mode switching for [DeepSeek Harness](https://github.com/deepseek-ai
 - **Checklist handover** — the plan's execution checklist is a section of the plan body; the child is told its starting checklist once, in its first turn, through the prompt and the mode marker (the official tools have no `todos` argument).
 - **Shared memory** — the main agent keeps the tree's notes in `.dsh/knowledge/<rootKey>/` (index + cards + `project.md`); subagents read, never write.
 - **`list_running_agent`** — a small companion to `list_agents` that lists only the children still running, so a parent with many finished children keeps a short answer.
+- **Session memory panel** — a settings section that lists the unarchived session trees and opens each one onto its `project.md` and memory cards. Read-only.
 
-## What's new in 0.7.5
+## What's new in 0.7.9
+
+- **The session memory list is main-agent sessions only** — a row now means one root session, matching the sidebar. A subagent session (spawned by `subagent` or forked by `subagent_fork`) carries `origin: 'subagent'` or a `parentSession` in its header, and either one keeps it out of the list; its session id is refused by the detail routes as `unknown-session`. Without the filter, 4 out of 5 stored sessions were subagents and swamped the panel.
+
+### 0.7.8
+
+- **Workspace groups fold** — each group head in the session memory list is now a button that collapses its rows down to the head and a session count; click again to unfold. While the search box has text, folding is ignored so a match can never hide inside a collapsed group.
+- **The two dropdowns are gone** — the workspace select and the time-range select both left the panel. The workspace dropdown only ever did what folding now does better; the time window never fit a list stored per session tree. What remains beside the title is one title-search box.
+
+### 0.7.7
+
+- **Session memory panel** — Settings gains a 会话记忆 section (right after 归档会话) listing every unarchived session tree, grouped by workspace, each row tagged 记忆 N 条 or 无记忆. Opening a row shows that tree's `project.md` verbatim with heading levels coloured, then every memory card with its title, slug, size and a 160-character excerpt; expanding one fetches just that card's body. Read-only — writes still go through `add_memory` / `edit_memory`.
+- **Three loopback-only GET routes** — `/api/dsh-cursor-modes/memory/sessions`, `/cards` and `/card`, served from `lib/memory-routes.js`. Non-loopback is 403, non-GET is 405, and a slug that is not a bare file name is 400 — that whitelist is the whole path-traversal defence.
+
+### 0.7.5
 
 - **Native compaction is back** — the three derived presets keep the shipped `@deepseek-ai/dsh-compaction-basic` row by default; the 9-section engine still ships in the package and mounts only when a deployment opts in with `compaction: { enabled: true }` in its profile. No switch on the settings card: the config block is deliberately not volatile, so the card has no control for it.
 
@@ -52,15 +67,15 @@ Cursor-like mode switching for [DeepSeek Harness](https://github.com/deepseek-ai
 **From the Web UI** — Settings → Plugins → Add plugin, and paste either:
 
 ```
-github:YukimuraSol/dsh-cursor-modes#v0.7.5
+github:YukimuraSol/dsh-cursor-modes#v0.7.9
 ```
 
-Pin the tag to take a fixed release; drop `#v0.7.5` to follow `main`. The package itself is not published to npm.
+Pin the tag to take a fixed release; drop `#v0.7.9` to follow `main`. The package itself is not published to npm.
 
 **From the CLI**
 
 ```bash
-dsh plugin --profile <your-profile> add github:YukimuraSol/dsh-cursor-modes#v0.7.5
+dsh plugin --profile <your-profile> add github:YukimuraSol/dsh-cursor-modes#v0.7.9
 ```
 
 Restart the instance afterwards — the Host half loads at boot.
