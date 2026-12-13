@@ -55,6 +55,7 @@
     "lib/memory-tools.js",
     "lib/memory-gate.js",
     "lib/memory-inject.js",
+    "lib/memory-routes.js",
     "lib/list-running-agent.js",
     "lib/model-policy.js",
     "lib/models.js",
