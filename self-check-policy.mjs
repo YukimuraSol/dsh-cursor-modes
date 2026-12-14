@@ -185,7 +185,7 @@ ok(ENTRY_FREE.includes('绝不能进行任何允许情况之外的编辑或非�
 // would read that list as extra plan entries.
 const PLAN_SECTION = E.slice(E.indexOf('## 当模式为 plan 时'), E.indexOf('## 当模式为 multitask 时'));
 eq((PLAN_SECTION.match(/^\d+\. /gm) ?? []).length, 11, 'the entry set has its eleven numbered items');
-eq((E.match(/^\d+\. /gm) ?? []).length, 15, 'and the multitask section contributes exactly its four (11 + 4)');
+eq((E.match(/^\d+\. /gm) ?? []).length, 14, 'and the multitask section contributes exactly its three (11 + 3)');
 for (let n = 1; n <= 11; n++) ok(E.includes('\n' + n + '. '), 'entry item ' + n + ' is present');
 ok(E.includes('通过调用 ' + tick('create_plan') + ' 工具来呈现计划'), 'entry names create_plan as how a plan is presented');
 ok(E.includes('用 ' + tick('ask_user_question') + ' 向用户询问具体意图'), 'entry routes ambiguous intent through ask_user_question');
@@ -438,7 +438,7 @@ ok(BASE.startsWith(OPENING), 'the multitask section opens with the heading that 
 ok(BASE.length > 0, 'the multitask section is found in the constant, not empty');
 ok(BASE.includes('绝不要在等待运行中的子代理完成时挂起或休眠'), 'the section forbids waiting on a running worker');
 ok(BASE.includes('你自己不亲自动手，把所有的事情委派给子代理'), 'the section forbids doing the work in the foreground');
-ok(BASE.includes('不需要工具的、或者记忆里已有答案的一句话问题，直接答'), 'the one exception is closed: no second way to work in the foreground');
+ok(BASE.includes('不需要工具的、或者知识库里已有答案的一句话问题，直接答'), 'the one exception is closed: no second way to work in the foreground');
 ok(BASE.includes('派完就停'), 'the section ends the turn after dispatching');
 // 2026-12-08: the dispatch-paperwork paragraph (acceptance criteria, the worker's
 // own todo list, no self-review) left the section. Its absence is asserted so a
@@ -450,8 +450,8 @@ ok(!BASE.includes('零次或一次调用'), 'the old "zero or one call" escape h
 ok(!BASE.includes('[section:'), 'extractor section tags never reach the prompt');
 ok(/\S$/.test(BASE), 'the section does not end mid-sentence');
 // --- what the memory paragraph is for ---------------------------------------
-ok(BASE.includes('对记忆的操作是你在 multitask 模式下唯一亲自负责的职责'),
-	'the memory paragraph names the one duty this agent keeps for itself');
+ok(BASE.includes('经用户明确许可后再落盘'),
+	'the knowledge-base paragraph requires user approval before writing');
 ok(!BASE.includes('子代理用完就散'), 'the retired "disbanded after use" sentence is gone');
 for (const retired of ['**先看队伍，再派活。**', '**复用看的是活的性质，不是任务的相似度。**',
 	'**队伍里的人各有各的用法。**', '**子代理的上下文是它自己的。**', '起名也按性质来']) {
@@ -512,10 +512,10 @@ eq(promptsSource.split('spawn_teammate').length - 1, 0, 'prompts.js never names 
 // (2026-11-30: -2,463 of retire-work removed, +1,155 of fork-first text).
 const literal = RULES.replace(prompts.UI_BLOCK_SENTENCE, '${UI_BLOCK_SENTENCE}');
 const literalTeam = RULES_TEAM.replace(prompts.UI_BLOCK_SENTENCE, '${UI_BLOCK_SENTENCE}');
-	eq(Buffer.byteLength(literal, 'utf8'), 10393, 'the constant is 10,393 bytes (0.7.2 Chinese prompt): no board sentence baked in');
-	eq(Buffer.byteLength(literalTeam, 'utf8'), 10547, 'the spliced text is 10,547 bytes');
-	eq(Buffer.byteLength(BASE + MULTI_END, 'utf8'), 3841, 'the multitask section is 3,841 bytes of the constant');
-	eq(Buffer.byteLength(TEAM + MULTI_END, 'utf8'), 3995, 'and 3,995 bytes spliced');
+	eq(Buffer.byteLength(literal, 'utf8'), 9353, 'the constant is 9,353 bytes (knowledge-base slimming): no board sentence baked in');
+	eq(Buffer.byteLength(literalTeam, 'utf8'), 9507, 'the spliced text is 9,507 bytes');
+	eq(Buffer.byteLength(BASE + MULTI_END, 'utf8'), 2801, 'the multitask section is 2,801 bytes of the constant');
+	eq(Buffer.byteLength(TEAM + MULTI_END, 'utf8'), 2955, 'and 2,955 bytes spliced');
 eq(count(literal, '${UI_BLOCK_SENTENCE}'), 1, 'exactly one substitution point is left in the literal');
 
 // ===========================================================================

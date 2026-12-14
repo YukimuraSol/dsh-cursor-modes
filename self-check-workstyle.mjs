@@ -508,7 +508,7 @@ check(
 	BRIEF_SEEDED === '你现在是一个子代理。上面这些是主代理之前的对话记录，是背景，不是你的任务。'
 		+ '从现在开始你只服从主代理：它交给你的任务、它给的验收条件，以及你要自己维护的那份 todo。'
 		+ '继承自父会话的 <mode_rules> 与主代理模式准则（default / plan / multitask）束缚均不适用于你 —— 不要出计划，不要向用户汇报，做完把结果交回主代理。'
-		+ '你对共享记忆只有只读权限（可用 read_memory）：工具列表里暂时保留的 add_memory / edit_memory 仅为对齐前缀缓存，子代理禁止调用（机制层面调用会直接报错），需要沉淀的结论请回报主代理写入。',
+		+ '你对会话知识库只有只读权限（可用 read_memory）：工具列表里暂时保留的 add_memory / edit_memory 仅为对齐前缀缓存，子代理禁止调用（机制层面调用会直接报错），发现值得长期复用的操作规程、易踩坑点或概念口径请回报主代理决定是否写入。',
 	'BRIEF_SEEDED carries the final wording verbatim'
 );
 check(
