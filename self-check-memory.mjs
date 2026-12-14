@@ -188,6 +188,11 @@ mkdirSync(dir, { recursive: true });
 	disposeAll.retryAttach(main.agent);
 	eq(main.defs.size, mainBefore, 'retryAttach never duplicates a mount');
 
+	// 主代理收到 compaction/summary：绝不能被误卸，两个工具必须继续保留
+	hooks.get('session/event')(main.session, { type: 'compaction/summary' });
+	eq(main.disposed.length, 0, 'compaction/summary on a main session never disposes its memory tools');
+	eq([...main.defs.keys()].sort().join(','), 'add_memory,edit_memory', 'main session keeps add_memory and edit_memory after compaction');
+
 	// agent/disposed 释放
 	hooks.get('agent/disposed')({ agent: main.agent });
 	eq(main.defs.size, 0, 'agent/disposed releases the mounted tools');
