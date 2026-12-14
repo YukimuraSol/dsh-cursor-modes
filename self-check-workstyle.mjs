@@ -29,8 +29,12 @@ import {
 	resetParallelReminderState
 } from './lib/parallel-reminder.js';
 import {
+	BRIEF_FRESH,
+	BRIEF_SEEDED,
+	BRIEF_SOURCE_KIND,
 	SUBAGENT_WORKSTYLE_LINE,
 	SUBAGENT_WORKSTYLE_SUMMARY,
+	subagentBrief,
 	subagentWorkstyleNotice
 } from './lib/subagent-brief.js';
 import { TOOL_DESCRIPTION_BUILDERS } from './lib/tool-shadows.js';
@@ -496,6 +500,37 @@ for (let i = 1; i <= TODO_REMIND_INTERVAL; i++) {
 }
 resetTodoReminderState();
 resetParallelReminderState();
+
+// 子代理简报（0.7.10）：fork 那一份的定稿文案，逐字比对，防止以后被改写
+// 第一句交代「继承的对话只是背景」，第二句是模式豁免（<mode_rules> 与主代理准则都不适用），
+// 第三句是记忆只读：工具列表里暂时留着 add_memory / edit_memory，但调用会报错。
+check(
+	BRIEF_SEEDED === '你现在是一个子代理。上面这些是主代理之前的对话记录，是背景，不是你的任务。'
+		+ '从现在开始你只服从主代理：它交给你的任务、它给的验收条件，以及你要自己维护的那份 todo。'
+		+ '继承自父会话的 <mode_rules> 与主代理模式准则（default / plan / multitask）束缚均不适用于你 —— 不要出计划，不要向用户汇报，做完把结果交回主代理。'
+		+ '你对共享记忆只有只读权限（可用 read_memory）：工具列表里暂时保留的 add_memory / edit_memory 仅为对齐前缀缓存，子代理禁止调用（机制层面调用会直接报错），需要沉淀的结论请回报主代理写入。',
+	'BRIEF_SEEDED carries the final wording verbatim'
+);
+check(
+	BRIEF_SEEDED.includes('<mode_rules>') && BRIEF_SEEDED.includes('add_memory / edit_memory') && BRIEF_SEEDED.includes('read_memory'),
+	'BRIEF_SEEDED names the inherited mode rules and the read-only memory exception'
+);
+check(
+	BRIEF_FRESH === '你现在是一个子代理。从现在开始你只服从主代理：它交给你的任务和它给的验收条件。'
+		+ '主代理的模式准则（default / plan / multitask）不适用于你 —— 不要出计划，不要向用户汇报，做完把结果交回主代理。',
+	'BRIEF_FRESH is untouched by this change'
+);
+
+// fork 子会话只发一次简报：日志里已经有那条 notice 就不再发
+const briefEvents = [];
+const seededChild = { id: 's-brief-seeded', header: { origin: 'subagent', isSeeded: true, parentSession: 's-main' }, snapshotEvents: () => briefEvents };
+const briefOnce = subagentBrief(seededChild);
+check(
+	(briefOnce?.content ?? []).map((b) => b.text).join('') === BRIEF_SEEDED,
+	'a seeded fork child gets BRIEF_SEEDED, not BRIEF_FRESH'
+);
+briefEvents.push({ type: 'user/message', data: { source: { kind: BRIEF_SOURCE_KIND, form: 'notice', summary: '子代理角色简报' } } });
+check(subagentBrief(seededChild) === undefined, 'the same seeded child is never briefed twice');
 
 console.log(`self-check-workstyle: ${passed} passed, ${failed} failed`);
 assert.equal(failed, 0);

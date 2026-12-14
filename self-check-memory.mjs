@@ -28,7 +28,7 @@ import {
 } from './lib/memory.js';
 import { memoryDirBlock } from './lib/memory-gate.js';
 import { makeMemoryInjector } from './lib/memory-inject.js';
-import { takeMemoryNotices, wireMemoryTools } from './lib/memory-tools.js';
+import { MEMORY_READONLY_ERROR, hasCompacted, takeMemoryNotices, wireMemoryTools } from './lib/memory-tools.js';
 
 let passed = 0;
 const failures = [];
@@ -107,34 +107,90 @@ mkdirSync(dir, { recursive: true });
 	ok(typeof threw === 'string' && threw.includes('no-such-card'), 'editing an unknown slug throws a nameable error', threw);
 }
 
-// --- 6. 工具面：read 全员，add/edit 只在主代理 ------------------------------
+// --- 6. 工具面：read 全员；add/edit 主代理 + 未压缩的 fork 子代理 ---------------
 {
 	const registered = [];
-	const created = [];
+	const hooks = new Map();
 	const host = {
 		tools: { register: (def) => { registered.push(def.name); return () => {}; } },
-		on: (key, fn) => { if (key === 'agent/created') created.push(fn); return () => {}; },
+		on: (key, fn) => { hooks.set(key, fn); return () => {}; },
 		get: (name) => (name === 'agents' ? { list: () => [] } : undefined),
 		logger: {}
 	};
-	wireMemoryTools(host, () => null);
+	const disposeAll = wireMemoryTools(host, () => null);
 	eq(registered.join(','), 'read_memory', 'wireMemoryTools registers read_memory on the host');
 
-	const mounted = [];
-	const mainAgent = {
-		session: { id: 'session-main', header: {} },
-		ctx: { tools: { register: (def) => { mounted.push(def.name); return () => {}; } } }
+	// 一个假 agent：工具注册表能数出挂上了谁，disposer 能数出谁被卸了。
+	const makeAgent = (id, header, events) => {
+		const defs = new Map();
+		const disposed = [];
+		const session = { id, header, snapshotEvents: () => events };
+		const ctx = { tools: { register: (def) => { defs.set(def.name, def); return () => { disposed.push(def.name); defs.delete(def.name); }; } } };
+		return { defs, disposed, session, ctx, agent: { session, cwd: base, ctx } };
 	};
-	for (const fn of created) fn({ agent: mainAgent });
-	eq(mounted.sort().join(','), 'add_memory,edit_memory', 'a main agent gets add_memory and edit_memory');
+	const emitCreated = (a) => hooks.get('agent/created')({ agent: a });
 
-	const childMounted = [];
-	const childAgent = {
-		session: { id: 'session-child', header: { origin: 'subagent', parentSession: 'session-main' } },
-		ctx: { tools: { register: (def) => { childMounted.push(def.name); return () => {}; } } }
-	};
-	for (const fn of created) fn({ agent: childAgent });
-	eq(childMounted.length, 0, 'a subagent mounts neither: its catalog has read_memory only');
+	const main = makeAgent('session-main', {}, []);
+	emitCreated(main.agent);
+	eq([...main.defs.keys()].sort().join(','), 'add_memory,edit_memory', 'a main agent gets add_memory and edit_memory');
+
+	// 普通子代理（非 fork）：一个都不挂
+	const plain = makeAgent('session-plain', { origin: 'subagent', parentSession: 'session-main' }, []);
+	emitCreated(plain.agent);
+	eq(plain.defs.size, 0, 'a plain (non-fork) subagent mounts neither, as before');
+
+	// 未压缩的 fork 子代理：临时挂两个，只为对齐前缀缓存
+	const forkEvents = [];
+	const fork = makeAgent('session-fork', { origin: 'subagent', isSeeded: true, parentSession: 'session-main' }, forkEvents);
+	emitCreated(fork.agent);
+	eq([...fork.defs.keys()].sort().join(','), 'add_memory,edit_memory', 'an uncompressed fork subagent temporarily mounts both so the tools:sdk prefix stays byte-identical');
+
+	// 挂着也调不动：两个入口都硬拒，文案与常量逐字一致
+	const beforeCards = readIndexEntries(dir).length;
+	for (const [name, args] of [['add_memory', { index: 'fork try', body: 'b' }], ['edit_memory', { slug: 'nope', body: 'b' }]]) {
+		let threw;
+		try {
+			await fork.defs.get(name).execute(args, { agent: fork.agent, cwd: base });
+		} catch (error) {
+			threw = String(error.message);
+		}
+		eq(threw, MEMORY_READONLY_ERROR, 'a mounted ' + name + ' still refuses a subagent with the documented wording');
+	}
+	eq(readIndexEntries(dir).length, beforeCards, 'the refused calls wrote nothing');
+
+	// 收到 compaction/summary：两个工具立刻卸载
+	forkEvents.push({ type: 'compaction/summary' });
+	hooks.get('session/event')(fork.session, { type: 'compaction/summary' });
+	eq(fork.disposed.slice().sort().join(','), 'add_memory,edit_memory', 'compaction/summary disposes both tools on that session');
+	eq(fork.defs.size, 0, 'and they leave the agent catalog');
+	hooks.get('session/event')(fork.session, { type: 'compaction/summary' });
+	eq(fork.disposed.length, 2, 'a repeated compaction/summary does not dispose twice');
+	emitCreated(fork.agent);
+	eq(fork.defs.size, 0, 'a fork that already compacted is not remounted');
+
+	// 已压缩会话重启恢复：一开始就不挂
+	const restarted = makeAgent('session-restarted', { origin: 'subagent', isSeeded: true, parentSession: 'session-main' }, [{ type: 'compaction/summary' }]);
+	emitCreated(restarted.agent);
+	eq(restarted.defs.size, 0, 'a compacted fork restored after a restart is not mounted at all');
+	ok(hasCompacted(restarted.session) === true, 'hasCompacted reads the log, not a memory flag');
+	ok(hasCompacted({}) === false, 'hasCompacted is false when the session cannot be read');
+
+	// 兜底：agent/created 时 ctx.tools 还没就绪，主 pre-step 里的 retryAttach 补挂一次
+	const late = makeAgent('session-late', { origin: 'subagent', isSeeded: true, parentSession: 'session-main' }, []);
+	const lateCtx = late.agent.ctx;
+	late.agent.ctx = {};
+	emitCreated(late.agent);
+	eq(late.defs.size, 0, 'nothing mounts while ctx.tools is unavailable');
+	late.agent.ctx = lateCtx;
+	disposeAll.retryAttach(late.agent);
+	eq([...late.defs.keys()].sort().join(','), 'add_memory,edit_memory', 'retryAttach mounts them once ctx.tools is ready');
+	const mainBefore = main.defs.size;
+	disposeAll.retryAttach(main.agent);
+	eq(main.defs.size, mainBefore, 'retryAttach never duplicates a mount');
+
+	// agent/disposed 释放
+	hooks.get('agent/disposed')({ agent: main.agent });
+	eq(main.defs.size, 0, 'agent/disposed releases the mounted tools');
 }
 
 // --- 7. 门禁：卡片拦，project.md 放行，目录外放行 --------------------------
@@ -163,9 +219,11 @@ mkdirSync(dir, { recursive: true });
 	const registered = new Map();
 	const agentTools = { register: (tool) => { registered.set(tool.name, tool); return () => {}; } };
 	const agent = { session: injectSession, cwd: base, ctx: { tools: agentTools } };
-	const toolHost = { on: (key, fn) => { hooks.set(key, fn); return () => {}; }, get: () => undefined, logger: {}, tools: agentTools };
+	// 工具面与注入器各有自己的 `session/event` 处理器，这里各用一张表，别互相覆盖。
+	const toolHooks = new Map();
+	const toolHost = { on: (key, fn) => { toolHooks.set(key, fn); return () => {}; }, get: () => undefined, logger: {}, tools: agentTools };
 	wireMemoryTools(toolHost, () => null);
-	hooks.get('agent/created')({ agent });
+	toolHooks.get('agent/created')({ agent });
 	const call = (name, args) => registered.get(name).execute(args, { agent, cwd: base });
 	const kinds = (messages) => messages.map((m) => m.source?.kind);
 	// 一条消息里的正文，拼起来看。
