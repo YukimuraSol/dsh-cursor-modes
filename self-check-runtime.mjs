@@ -500,6 +500,32 @@ eq(forkSurface.surfaceSeed(fakeParent(halfParallel)).filter((e) => e.type !== 'u
 	'half of a parallel pair drops the message and the result it already had, leaving the user turn and the skeleton');
 eq(forkSurface.surfaceSeed(fakeParent([])).length, 0, 'an empty surface seeds nothing, so the child starts fresh');
 
+// --- DSH 0.3.0 readEvents interception ---------------------------------------
+{
+	const freshProvider = new forkSurface.ForkSurfaceProvider('fork-surface');
+	let originalCalls = 0;
+	const fullLog = [{ type: 'sentinel/full-log', seq: 0, time: 1, data: {} }];
+	const liveSession = {
+		...fakeParent(balanced),
+		readEvents(fromSeq, toSeqExclusive) {
+			originalCalls += 1;
+			return Promise.resolve(fullLog);
+		}
+	};
+	eq(forkSurface.attachForkSurfaceReader(liveSession, () => freshProvider), true, 'attachForkSurfaceReader wraps a session once');
+	eq(forkSurface.attachForkSurfaceReader(liveSession, () => freshProvider), false, 'attachForkSurfaceReader is idempotent on the same session');
+	const unarmed = await liveSession.readEvents(0, 999);
+	eq(unarmed[0]?.type, 'sentinel/full-log', 'before inheritsParentContext is read, readEvents passes through to the original log');
+	eq(originalCalls, 1, 'original readEvents ran while unarmed');
+	eq(freshProvider.inheritsParentContext, true, 'reading inheritsParentContext returns true and arms the fork window');
+	const forked = await liveSession.readEvents(0, 999);
+	eq(types(forked), types(seedA), 'while armed, readEvents(0, forkAsOf) returns surfaceSeed instead of the full log');
+	eq(originalCalls, 1, 'original readEvents was NOT called during the armed fork');
+	const nonZeroRange = await liveSession.readEvents(5, 10);
+	eq(nonZeroRange[0]?.type, 'sentinel/full-log', 'a non-zero fromSeq read still passes through even while armed');
+	eq(originalCalls, 2, 'original readEvents ran for non-zero fromSeq');
+}
+
 eq(captured.projections.has('mode'), true, 'the merged plugin registers the mode projection');
 eq(captured.projections.has('cursorPlan'), false, 'the legacy cursorPlan projection is gone');
 const modeDefinition = captured.projections.get('mode');
