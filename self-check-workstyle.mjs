@@ -25,6 +25,7 @@ import {
 	PARALLEL_REMINDER_SOURCE_KIND,
 	consumeParallelReminderMessage,
 	formatParallelReminderText,
+	getParallelReminderDebugState,
 	recordParallelToolStep,
 	resetParallelReminderState
 } from './lib/parallel-reminder.js';
@@ -324,70 +325,112 @@ check(
 );
 resetTodoReminderState();
 
-// 6. parallel tool-call reminder (PTC via run_code presence, and non-PTC step batching)
+// 6. parallel tool-call reminder: actual nested post-execute counts, step batches and new-turn resets
 resetParallelReminderState();
 const ptcAg = { session: { id: 'sess-par-ptc' } };
 const nonPtcAg = { session: { id: 'sess-par-std' } };
-
-// PTC: 7 serial run_code calls stay quiet, 8th triggers PTC message
-for (let i = 1; i < PARALLEL_REMIND_INTERVAL; i++) {
-	recordParallelToolStep(
-		{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools.read({ file_path: 'a${i}.js' })` } },
-		okResult,
-		true
-	);
-	check(consumeParallelReminderMessage(ptcAg, enterDecision, true) === undefined, `PTC quiet before step 8 (${i})`);
+let runSeq = 0;
+function runPtc(agent, code, subNames = [], toolStep, result = okResult) {
+	const exec = {
+		name: 'run_code',
+		agent,
+		arguments: { code },
+		callId: `run-${++runSeq}`,
+		token: Symbol(`run-${runSeq}`),
+		toolStep
+	};
+	for (const name of subNames) {
+		recordParallelToolStep({
+			name,
+			agent,
+			callId: `sub-${++runSeq}`,
+			parent: { token: exec.token, host: undefined }
+		}, okResult, true);
+	}
+	recordParallelToolStep(exec, result, true);
+	return exec;
 }
-// todo_write-only run_code must not inflate counter
-recordParallelToolStep(
-	{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools.todo_write({ todos: [] })` } },
-	okResult,
-	true
-);
-check(consumeParallelReminderMessage(ptcAg, enterDecision, true) === undefined, 'PTC todo_write-only run_code ignored');
+function serialPtc(agent, count, prefix) {
+	for (let i = 1; i <= count; i++) {
+		runPtc(agent, `await tools.read({ file_path: '${prefix}${i}.js' })`, ['read']);
+		check(consumeParallelReminderMessage(agent, enterDecision, true) === undefined, `${prefix} stays quiet (${i})`);
+	}
+}
 
-recordParallelToolStep(
-	{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools.read({ file_path: 'a8.js' })` } },
-	okResult,
-	true
-);
-const ptcMsg8 = consumeParallelReminderMessage(ptcAg, enterDecision, true);
+// Case 1: a for-loop with three real sub-calls resets seven serial steps.
+serialPtc(ptcAg, 7, 'case1-before');
+runPtc(ptcAg, `for (const f of ['a','b','c']) await tools.read({ file_path: f })`, ['read', 'read', 'todo_write']);
+check(getParallelReminderDebugState(ptcAg).serialSteps === 0, 'for-loop three sub-calls clears serialSteps');
+check(getParallelReminderDebugState(ptcAg).pendingRunCount === 0, 'outer settlement clears temporary sub-call count');
+serialPtc(ptcAg, 1, 'case1-after');
+
+// Case 2: eight one-sub-tool programs arm the reminder exactly at step 8.
+resetParallelReminderState();
+for (let i = 1; i <= PARALLEL_REMIND_INTERVAL; i++) {
+	runPtc(ptcAg, `await tools.read({ file_path: 'case2-${i}.js' })`, ['read']);
+	const message = consumeParallelReminderMessage(ptcAg, enterDecision, true);
+	if (i < PARALLEL_REMIND_INTERVAL) check(message === undefined, `case2 quiet before 8 (${i})`);
+	else check(
+		message?.source?.kind === PARALLEL_REMINDER_SOURCE_KIND
+			&& message?.content?.[0]?.text === formatParallelReminderText(8, true),
+		'case2 eighth single-sub-tool run_code emits reminder'
+	);
+}
+
+// Case 3: 5 serial -> two actual sub-calls -> 4 serial never reaches 8.
+resetParallelReminderState();
+serialPtc(ptcAg, 5, 'case3-before');
+runPtc(ptcAg, `await tools.read({}); await tools.pwsh({})`, ['read', 'pwsh']);
+check(getParallelReminderDebugState(ptcAg).serialSteps === 0, 'two different sub-tools clear serialSteps');
+serialPtc(ptcAg, 4, 'case3-after');
+
+// Case 4a: multiple top-level run_code calls in one assistant step reset, not accumulate.
+resetParallelReminderState();
+serialPtc(ptcAg, 7, 'case4-before');
+const sameStep = { id: 'assistant-step-1' };
+runPtc(ptcAg, `await tools.read({ file_path: 'top1.js' })`, ['read'], sameStep);
+runPtc(ptcAg, `await tools.read({ file_path: 'top2.js' })`, ['read'], sameStep);
 check(
-	ptcMsg8?.source?.kind === PARALLEL_REMINDER_SOURCE_KIND
-		&& ptcMsg8?.source?.form === undefined
-		&& ptcMsg8?.content?.[0]?.text === formatParallelReminderText(8, true)
-		&& ptcMsg8?.content?.[0]?.text.includes('你已经连续 8 次在runcode中没有并行子工具调用'),
-	'PTC reminder triggers at step 8 with run_code wording and UI context-injection source'
+	getParallelReminderDebugState(ptcAg).serialSteps === 0
+		&& getParallelReminderDebugState(ptcAg).currentStepCalls === 2
+		&& getParallelReminderDebugState(ptcAg).currentStepHasParallel,
+	'multiple top-level run_code calls in one step clear serialSteps'
 );
+check(consumeParallelReminderMessage(ptcAg, enterDecision, true) === undefined, 'same-step top-level calls do not emit reminder');
 
-// Promise.all resets PTC counter
-recordParallelToolStep(
-	{ name: 'run_code', agent: ptcAg, arguments: { code: `await Promise.all([tools.read({ file_path: 'a.js' }), tools.read({ file_path: 'b.js' })])` } },
-	okResult,
-	true
+// Case 4b: schedule delivery starts a new turn and clears the previous tail.
+resetParallelReminderState();
+serialPtc(ptcAg, 7, 'schedule-before');
+check(
+	consumeParallelReminderMessage(ptcAg, {
+		kind: 'enter',
+		messages: [{ role: 'user', source: { kind: 'schedule' }, content: [{ type: 'text', text: 'scheduled turn' }] }]
+	}, true) === undefined
+		&& getParallelReminderDebugState(ptcAg).serialSteps === 0,
+	'schedule delivery resets serialSteps quietly'
 );
-check(consumeParallelReminderMessage(ptcAg, enterDecision, true) === undefined, 'Promise.all resets PTC counter');
+serialPtc(ptcAg, 1, 'schedule-after');
 
-// Batched sequential >= 2 tools.* calls in one run_code also resets PTC counter
-for (let i = 1; i <= 7; i++) {
-	recordParallelToolStep(
-		{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools.read({ file_path: 's${i}.js' })` } },
-		okResult,
-		true
-	);
-	consumeParallelReminderMessage(ptcAg, enterDecision, true);
+// todo_write is an ordinary sub-tool now: eight todo-only programs still remind.
+resetParallelReminderState();
+for (let i = 1; i <= PARALLEL_REMIND_INTERVAL; i++) {
+	runPtc(ptcAg, `await tools.todo_write({ todos: [] })`, ['todo_write']);
+	const message = consumeParallelReminderMessage(ptcAg, enterDecision, true);
+	if (i < PARALLEL_REMIND_INTERVAL) check(message === undefined, `todo-only counts as serial (${i})`);
+	else check(message?.content?.[0]?.text === formatParallelReminderText(8, true), 'todo_write has no special filter');
 }
-recordParallelToolStep(
-	{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools.edit({ file_path: 'a.js' }); await tools.edit({ file_path: 'b.js' });` } },
-	okResult,
-	true
+
+// Promise combinator fallback and error-path cleanup.
+resetParallelReminderState();
+serialPtc(ptcAg, 7, 'promise-before');
+runPtc(ptcAg, `await Promise.all([tools.read({}), tools.read({})])`);
+check(getParallelReminderDebugState(ptcAg).serialSteps === 0, 'Promise.all source fallback resets counter');
+runPtc(ptcAg, `for (const f of ['a','b']) await tools.read({})`, ['read', 'read'], undefined, { isError: true });
+check(
+	getParallelReminderDebugState(ptcAg).serialSteps === 0
+		&& getParallelReminderDebugState(ptcAg).pendingRunCount === 0,
+	'error path still uses actual sub-calls and cleans temporary state'
 );
-recordParallelToolStep(
-	{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools.read({ file_path: 'after.js' })` } },
-	okResult,
-	true
-);
-check(consumeParallelReminderMessage(ptcAg, enterDecision, true) === undefined, 'batched >=2 tools.* in one run_code resets PTC counter');
 
 // Non-PTC / standard mode (no run_code): never triggers parallel reminder
 for (let i = 1; i <= PARALLEL_REMIND_INTERVAL * 2; i++) {
@@ -395,69 +438,22 @@ for (let i = 1; i <= PARALLEL_REMIND_INTERVAL * 2; i++) {
 	check(consumeParallelReminderMessage(nonPtcAg, enterDecision, false) === undefined, `non-PTC/standard never triggers parallel reminder (${i})`);
 }
 
-// New turn (user message) resets serial counter so prior-turn tail never bleeds into the next turn
-for (let i = 1; i <= 7; i++) {
-	recordParallelToolStep(
-		{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools.read({ file_path: 't${i}.js' })` } },
-		okResult,
-		true
-	);
-	consumeParallelReminderMessage(ptcAg, enterDecision, true);
-}
+// New user turn also resets the serial counter.
+resetParallelReminderState();
+serialPtc(ptcAg, 7, 'user-before');
 check(
-	consumeParallelReminderMessage(
-		ptcAg,
-		{ kind: 'enter', messages: [{ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'new turn' }] }] },
-		true
-	) === undefined,
-	'new turn user delivery resets counter quietly'
+	consumeParallelReminderMessage(ptcAg, { kind: 'enter', messages: [{ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'new turn' }] }] }, true) === undefined
+		&& getParallelReminderDebugState(ptcAg).serialSteps === 0,
+	'new user delivery resets serialSteps quietly'
 );
-recordParallelToolStep(
-	{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools.read({ file_path: 'new1.js' })` } },
-	okResult,
-	true
-);
-check(
-	consumeParallelReminderMessage(ptcAg, enterDecision, true) === undefined,
-	'first step of new turn does NOT trigger 8-step reminder from previous turn'
-);
-
-// Bracket-style tools["pwsh"] + tools['read'] counts as >=2 tools.* and resets counter
-for (let i = 1; i <= 7; i++) {
-	recordParallelToolStep(
-		{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools["pwsh"]({ command: 'echo ${i}' })` } },
-		okResult,
-		true
-	);
-	consumeParallelReminderMessage(ptcAg, enterDecision, true);
-}
-recordParallelToolStep(
-	{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools["pwsh"]({}); await tools['read']({});` } },
-	okResult,
-	true
-);
-recordParallelToolStep(
-	{ name: 'run_code', agent: ptcAg, arguments: { code: `await tools["pwsh"]({})` } },
-	okResult,
-	true
-);
-check(
-	consumeParallelReminderMessage(ptcAg, enterDecision, true) === undefined,
-	'bracket-style tools["x"] + tools[\'y\'] resets PTC counter'
-);
+serialPtc(ptcAg, 1, 'user-after');
 
 // Even if hasRunCode() returns false, seeing run_code in post-execute delivers the PTC reminder
 resetParallelReminderState();
 const fallbackAg = { session: { id: 'sess-par-fallback' } };
 for (let i = 1; i <= PARALLEL_REMIND_INTERVAL; i++) {
-	recordParallelToolStep(
-		{ name: 'run_code', agent: fallbackAg, arguments: { code: `await tools["pwsh"]({})` } },
-		okResult,
-		false
-	);
-	if (i < PARALLEL_REMIND_INTERVAL) {
-		consumeParallelReminderMessage(fallbackAg, enterDecision, false);
-	}
+	runPtc(fallbackAg, `await tools.pwsh({})`, ['pwsh']);
+	if (i < PARALLEL_REMIND_INTERVAL) consumeParallelReminderMessage(fallbackAg, enterDecision, false);
 }
 const fallbackMsg = consumeParallelReminderMessage(fallbackAg, enterDecision, false);
 check(
