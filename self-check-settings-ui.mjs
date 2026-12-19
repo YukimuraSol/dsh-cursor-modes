@@ -90,9 +90,13 @@ client.apply({
 	}
 });
 
-const tab = seats.find((seat) => seat.options.name === 'settings.plugins.tab');
+const tab = seats.find((seat) => seat.options.name === 'settings.section' && seat.options.id === 'cursor-modes');
 if (tab === undefined) {
-	console.error('FAILED: the client never registered a settings.plugins.tab card');
+	console.error('FAILED: the client never registered the unified cursor-modes settings.section');
+	process.exit(1);
+}
+if (seats.some((seat) => seat.options.name === 'settings.plugins.tab')) {
+	console.error('FAILED: settings.plugins.tab must be removed');
 	process.exit(1);
 }
 const t = (key) => dicts.zh[key] ?? key;
@@ -185,7 +189,7 @@ const draftWith = (patch = {}) => ({ ...JEV_VALUES, apiKey: '', ...patch });
 function render(patch = {}) {
 	Object.assign(screen, { view: viewWith(), draft: draftWith(FOLLOW), error: null, busy: false, advanced: undefined, keyReveal: false }, patch);
 	hookIndex = 0;
-	return tab.component({ t });
+	return helpers.CursorPlanSettingsCard({ t });
 }
 
 /** A recorded bridge call, so "this blur wrote nothing" is a fact about the wire. */
@@ -216,7 +220,8 @@ const keyBox = (tree) => inputs(tree).find((node) => node.props.type === 'passwo
 	eq(dicts.en['settings.title'], 'Delegation gate', 'the English card title says the same thing');
 	const codes = all(tree, (node) => node.type === 'code');
 	eq(codes.map(textOf), ['subagent', 'send_message'], 'the two gated tools are inline code, in sentence order');
-	ok(textOf(tree).includes('都先交给判官判定'), 'the description carries the design sentence');
+	ok(textOf(tree).includes('都会先交给判官判定'), 'the description states delegations are judged without claiming to ask the user');
+	ok(!textOf(tree).includes('判官拿不准再问你'), 'the outdated ask-user clause is gone');
 	ok(textOf(tree).includes('改动即时生效'), 'including the applies-immediately clause');
 	const head = rowByLabel(tree, '委派门禁');
 	ok(head !== undefined, 'the header is one row of the card');
@@ -230,246 +235,131 @@ const keyBox = (tree) => inputs(tree).find((node) => node.props.type === 'passwo
 }
 
 // ===========================================================================
-// 2. 判官来源: one segmented control, and both sources are always pickable.
+// 2. 判官来源 (JEV) row is removed; card is always LLM mode with flat timing row.
 // ===========================================================================
 {
-	const follow = render({ draft: draftWith(FOLLOW) });
-	const groups = all(follow, (node) => node.props?.role === 'group');
-	eq(groups.length, 1, 'one segmented control, not two');
-	eq(groups[0].props['aria-label'], '判官来源', 'labelled 判官来源');
-	const segButtons = buttons(groups[0]);
-	eq(segButtons.map(textOf), ['跟随当前模型', 'JEV 专用判官'], 'the two sources, follow first');
-	eq(segButtons.map((node) => node.props['aria-pressed']), [true, false], 'follow is the pressed one');
-	const jev = render({ draft: draftWith({ backend: 'jev' }) });
-	const jevButtons = buttons(all(jev, (node) => node.props?.role === 'group')[0]);
-	eq(jevButtons.map((node) => node.props['aria-pressed']), [false, true], 'and JEV is pressed when that is the stored backend');
-	// The JEV branch is where its connection is entered, so it cannot require the
-	// connection to already exist: both options are always enabled.
-	eq(jevButtons.map((node) => node.props.disabled), [false, false], 'neither source is ever disabled, even with no key stored');
-	eq(segButtons.map((node) => node.props.disabled), [false, false], 'not on the follow branch either');
-	eq(buttons(groups[0]).length, 2, 'exactly two options: no third mode crept in');
-	eq(all(follow, (node) => hasClass(node, 'Cp8sVz_greyed')).length, 0, 'the old greyed-out state is gone with the credential badge');
-	// The source row is a label and the control, nothing else: the caption sentence
-	// that used to sit under it is one of the deleted elements.
-	const sourceRow = rowByLabel(follow, '判官来源');
-	eq(textOf(sourceRow), '判官来源跟随当前模型JEV 专用判官', 'the source row carries the label and the two options, with no hint sentence and no model name');
-	eq(hintsIn(sourceRow).length, 0, 'no hint line under the control');
+	const tree = render({ draft: draftWith(FOLLOW) });
+	const groups = all(tree, (node) => node.props?.role === 'group');
+	eq(groups.length, 1, 'only the 超时后行为 segmented toggle exists');
+	eq(groups[0].props['aria-label'], '超时后行为', 'labelled 超时后行为');
+	ok(!textOf(tree).includes('判官来源'), 'no 判官来源 label');
+	ok(!textOf(tree).includes('JEV 专用判官'), 'no JEV option');
+	ok(!textOf(tree).includes('高级设置'), 'no collapsible 高级设置 row');
+	ok(!textOf(tree).includes('连接'), 'no JEV connection caption');
+	ok(!textOf(tree).includes('模型 ID'), 'no JEV model id row');
+	ok(!textOf(tree).includes('API 地址'), 'no JEV endpoint row');
+	ok(!textOf(tree).includes('密钥'), 'no JEV key row');
+	// Even if a legacy config still carries backend: 'jev', the card hides JEV rows.
+	const legacy = render({ draft: draftWith({ backend: 'jev' }) });
+	ok(!textOf(legacy).includes('判官来源'), 'legacy jev config still hides 判官来源');
+	ok(!textOf(legacy).includes('模型 ID'), 'legacy jev config still hides JEV connection');
+	eq(inputLabels(legacy), ['判官超时（毫秒）'], 'legacy jev config shows timeout directly');
 }
 
 // ===========================================================================
-// 3. Branch A (跟随当前模型): a fixed model row, and the timeout alone.
+// 3. 判官模型: interactive Menu dropdown with 跟随当前会话模型 at top.
 // ===========================================================================
 {
-	const tree = render({ draft: draftWith(FOLLOW), advanced: false });
-	ok(textOf(tree).includes('判官模型'), 'the branch states its judge model');
+	const tree = render({ draft: draftWith(FOLLOW) });
+	ok(textOf(tree).includes('判官模型'), 'the card states its judge model');
 	const modelRow = rowByLabel(tree, '判官模型');
 	ok(modelRow !== undefined, 'in a row of its own');
-	eq(all(modelRow, (node) => node.type === 'select').length, 0, 'which is not a select: there is nothing to choose on this branch');
-	eq(all(modelRow, (node) => node.type === 'input').length, 0, 'and not a text box either');
-	ok(texts(modelRow).includes('跟随当前会话模型'), 'it reads 跟随当前会话模型');
-	ok(texts(modelRow).includes('▾'), 'with the design chevron, so it reads as the one fixed value');
-	ok(hasClass(all(modelRow, (node) => hasClass(node, 'Cp8sVz_selectRow'))[0], 'Cp8sVz_selectFixed'), 'drawn in the control box, marked as fixed rather than interactive');
-	// The connection belongs to JEV; the follow branch has none of it.
-	ok(!textOf(tree).includes('连接'), 'no 连接 caption on the follow branch');
-	ok(!textOf(tree).includes('模型 ID'), 'no model id row');
-	ok(!textOf(tree).includes('API 地址'), 'no endpoint row');
-	ok(!textOf(tree).includes('密钥'), 'no key row');
-	eq(inputLabels(tree), [], 'so the follow branch has no editable field while the disclosure is shut');
-	// One threshold is not a threshold: the pair is JEV-only.
-	const open = render({ draft: draftWith(FOLLOW), advanced: true });
-	eq(inputLabels(open), ['判官超时（毫秒）'], 'opened, the follow branch edits the timeout and nothing else');
-	eq(advancedInputs(open).length, 1, 'exactly one advanced input');
-	ok(!textOf(advancedBox(open)).includes('放行置信度'), 'no allow-confidence field on this branch');
-	ok(!textOf(advancedBox(open)).includes('改动概率上限'), 'and no change cap');
-}
-
-// ===========================================================================
-// 4. Branch B (JEV 专用判官): three thresholds, then the connection group.
-// ===========================================================================
-{
-	const tree = render({ draft: draftWith({ backend: 'jev' }), advanced: true });
-	// The model row is gone: the model id lives in the connection now.
-	ok(!textOf(tree).includes('判官模型'), 'the JEV branch has no 判官模型 row at the top');
-	eq(rowByLabel(tree, '判官模型'), undefined, 'not a hidden one either: the row does not exist');
-	eq(inputLabels(advancedBox(tree)), ['判官超时（毫秒）', '放行置信度', '改动概率上限'], 'the advanced fields, in card order');
-	eq(advancedInputs(tree).length, 3, 'three of them, side by side');
-	eq(all(advancedBox(tree), (node) => hasClass(node, 'Cp8sVz_cell')).length, 3, 'each in its own cell of the three-column grid');
-	eq(all(advancedBox(tree), (node) => hasClass(node, 'Cp8sVz_cellHint')).length, 3, 'each with its one-line hint');
-	// The grid is three columns, and it collapses on a narrow panel.
-	const sheetText = readFileSync(resolve(here, 'lib', 'client.js'), 'utf8');
-	ok(sheetText.includes('.Cp8sVz_grid{gap:10px;padding:10px 12px 12px;grid-template-columns:repeat(3,minmax(0,1fr));display:grid;box-sizing:border-box}'), 'the grid is three equal columns with one padding scale');
-	ok(sheetText.includes('.Cp8sVz_grid{grid-template-columns:minmax(0,1fr)}'), 'and one column on a narrow panel');
-}
-
-// ===========================================================================
-// 5. The JEV connection: 模型 ID / API 地址 / 密钥, under one 连接 caption.
-// ===========================================================================
-{
-	const tree = render({ draft: draftWith({ backend: 'jev' }), advanced: true });
-	const head = connectionHead(tree);
-	ok(head !== undefined, 'the connection group opens with a caption row');
-	eq(textOf(head), '连接', 'which reads 连接');
-	const labels = inputLabels(tree);
-	eq(labels.slice(-3), ['模型 ID', 'API 地址', '密钥'], 'then three rows: model id, endpoint, key');
-	eq(labels.length, 6, 'six editable fields on this branch in total: three thresholds and the three connection rows');
-	const connectionRows = rows(tree).filter((row) => ['模型 ID', 'API 地址', '密钥'].some((label) => textOf(row).startsWith(label)));
-	eq(connectionRows.length, 3, 'each connection field is one row');
-	// 模型 ID
-	const modelInput = inputs(connectionRows[0])[0];
-	eq(modelInput.props.placeholder, 'jev-latest', 'the model id hints jev-latest');
-	eq(modelInput.props.value, JEV_VALUES.model, 'and renders the stored value, empty by default');
-	eq(modelInput.props.type, 'text', 'a plain text box');
-	// API 地址
-	const urlInput = inputs(connectionRows[1])[0];
-	eq(urlInput.props.placeholder, GATEWAY, 'the endpoint hints this machine gateway');
-	eq(urlInput.props.value, GATEWAY, 'and shows the stored endpoint');
-	ok(helpers.DEFAULT_BASE_URL === GATEWAY, 'which is the same literal the host defaults to');
-	// 密钥
-	const key = inputs(connectionRows[2])[0];
-	eq(key.props.type, 'password', 'the key is masked by default');
-	eq(key.props.value, '', 'and the box is empty even when a key is stored');
-	eq(key.props.placeholder, '粘贴密钥', 'its placeholder invites a paste when nothing is stored');
-	eq(key.props.autoComplete, 'off', 'no password manager decides to fill it');
-	const reveal = buttons(connectionRows[2]).find((node) => textOf(node) === '显示');
-	ok(reveal !== undefined, 'the reveal control sits inside the key row, to the right of the box');
-	eq(reveal.props['aria-pressed'], false, 'and starts unpressed');
-	const revealed = render({ draft: draftWith({ backend: 'jev' }), advanced: true, keyReveal: true });
-	const shownKey = inputs(revealed).find((node) => node.props['aria-label'] === '密钥');
-	eq(shownKey.props.type, 'text', 'pressed, the box shows what was typed');
-	const hide = buttons(revealed).find((node) => textOf(node) === '隐藏');
-	eq(hide?.props['aria-pressed'], true, 'and the control now reads 隐藏');
-	// The connection group is JEV-only, so it never renders on the follow branch.
-	eq(connectionHead(render({ draft: draftWith(FOLLOW), advanced: true })), undefined, 'the follow branch never renders a connection');
-}
-
-// ===========================================================================
-// 6. The saved key: never echoed, one boolean, and an empty box never writes.
-// ===========================================================================
-{
-	const saved = render({ draft: draftWith({ backend: 'jev', apiKey: '' }), view: viewWith({ apiKeyConfigured: true }) });
-	const box = keyBox(saved);
-	eq(box.props.value, '', 'a stored key is not put back in the box');
-	eq(box.props.placeholder, '已保存，留空不改', 'the placeholder says it is saved and that empty keeps it');
-	eq(box.props.type, 'password', 'still masked');
-	const fresh = render({ draft: draftWith({ backend: 'jev' }), view: viewWith({ apiKeyConfigured: false }) });
-	eq(keyBox(fresh).props.placeholder, '粘贴密钥', 'with nothing stored, the placeholder asks for a paste');
-	// (a) an empty box, blurred, writes nothing — the "clear it and walk away"
-	// path must not wipe the stored key.
+	const menuNode = all(modelRow, (node) => node.type === primitives.Menu)[0];
+	ok(menuNode !== undefined, 'uses the official primitives.Menu dropdown');
+	eq(menuNode.props.items[0], { id: '', label: '跟随当前会话模型' }, 'top item is 跟随当前会话模型');
+	eq(menuNode.props.selectedId, '', 'empty stored model selects the follow item');
+	eq(menuNode.props.anchor.type, 'button', 'trigger is a clickable button');
+	ok(hasClass(menuNode.props.anchor, 'Cp8sVz_selectBtn'), 'uses interactive button style');
+	ok(!hasClass(menuNode.props.anchor, 'Cp8sVz_selectFixed'), 'no longer marked as fixed/non-interactive');
 	posts.length = 0;
-	keyBox(saved).props.onBlur();
+	menuNode.props.onSelect('server-relay::wbcn/deepseek-v4.1-flash');
 	await settle();
-	eq(posts.length, 0, 'leaving the empty key box writes nothing at all');
-	// (b) a typed key is written once, trimmed, and only that field.
-	const typed = render({ draft: draftWith({ backend: 'jev', apiKey: '  sk-test-123  ' }), view: viewWith({ apiKeyConfigured: true }) });
-	posts.length = 0;
-	keyBox(typed).props.onBlur();
-	await settle();
-	eq(posts.length, 1, 'a typed key is written once on blur');
+	eq(posts.length, 1, 'picking a model commits once');
 	eq(posts[0].url, '/api/dsh-cursor-modes/settings/mutate', 'through the settings bridge');
-	eq(posts[0].body, { patch: { apiKey: 'sk-test-123' } }, 'as one trimmed apiKey patch, and nothing else');
-	// (c) the two ordinary connection fields save the same way, and the address
-	// is refused before the host sees it.
-	const conn = render({ draft: draftWith({ backend: 'jev', model: 'my/custom-judge-1' }), view: viewWith() });
+	eq(posts[0].body, { patch: { backend: 'llm', model: 'server-relay::wbcn/deepseek-v4.1-flash' } }, 'saves llm backend and selected provider::model');
+	eq(inputLabels(tree), ['判官超时（毫秒）'], 'timeout input is visible directly without expanding');
+}
+
+// ===========================================================================
+// 4. Flat 超时设置 + 超时后行为 row validation & persistence.
+// ===========================================================================
+{
+	const numbers = render({ draft: draftWith({ backend: 'llm', timeoutMs: '' }), view: viewWith() });
 	posts.length = 0;
-	const modelBox = inputs(conn).find((node) => node.props['aria-label'] === '模型 ID');
-	modelBox.props.onBlur();
-	await settle();
-	eq(posts.length, 1, 'a changed model id is written once');
-	eq(posts[0].body, { patch: { model: 'my/custom-judge-1' } }, 'as a model patch');
-	const badUrl = render({ draft: draftWith({ backend: 'jev', baseUrl: 'openrouter.ai/api/v1' }), view: viewWith() });
-	posts.length = 0;
-	const urlBox = inputs(badUrl).find((node) => node.props['aria-label'] === 'API 地址');
-	urlBox.props.onBlur();
-	await settle();
-	eq(posts.length, 0, 'an address with no protocol is refused on the spot, never sent');
-	// (d) an unchanged field writes nothing either.
-	const stable = render({ draft: draftWith({ backend: 'jev', baseUrl: GATEWAY }), view: viewWith() });
-	posts.length = 0;
-	inputs(stable).find((node) => node.props['aria-label'] === 'API 地址').props.onBlur();
-	await settle();
-	eq(posts.length, 0, 'blurring an endpoint that did not change writes nothing');
-	// (e) a threshold is a number or it is not sent.
-	const numbers = render({ draft: draftWith({ backend: 'jev', timeoutMs: '' }), view: viewWith(), advanced: true });
-	posts.length = 0;
-	advancedInputs(numbers)[0].props.onBlur();
+	inputs(numbers)[0].props.onBlur();
 	await settle();
 	eq(posts.length, 0, 'an empty number box is not turned into zero');
 	eq(dicts.zh['settings.numberInvalid'], '这里要填数字', 'the refusal is written, not silent');
+	const toggleButtons = buttons(all(numbers, (node) => node.props?.role === 'group')[0]);
+	eq(toggleButtons.map(textOf), ['拦截', '放行'], 'timeout action options are 拦截 / 放行');
+	eq(toggleButtons.map((b) => b.props['aria-pressed']), [true, false], 'default timeout action is 拦截 (deny)');
+	posts.length = 0;
+	toggleButtons[1].props.onClick();
+	await settle();
+	eq(posts.length, 1, 'clicking 放行 commits once');
+	eq(posts[0].body, { patch: { onTimeout: 'allow' } }, 'commits onTimeout=allow');
+	const allowed = render({ draft: draftWith({ backend: 'llm', onTimeout: 'allow' }), view: viewWith() });
+	eq(buttons(all(allowed, (node) => node.props?.role === 'group')[0]).map((b) => b.props['aria-pressed']), [false, true], 'allow state presses 放行');
+	const failed = render({ draft: draftWith(FOLLOW), error: 'gate timeoutMs must be a positive integer' });
+	const alert = all(failed, (node) => node.props?.role === 'alert')[0];
+	ok(alert !== undefined, 'a refused write is shown, not swallowed');
+	eq(textOf(alert), 'gate timeoutMs must be a positive integer', 'with the host message verbatim');
 }
 
 // ===========================================================================
-// 7. The deleted elements stay deleted.
+// 5. Deleted legacy elements stay deleted.
 // ===========================================================================
 {
-	const b = render({ draft: draftWith({ backend: 'jev' }), view: viewWith({ apiKeyConfigured: true }), advanced: true });
-	const a = render({ draft: draftWith(FOLLOW), advanced: true });
-	for (const tree of [a, b]) {
-		const words = textOf(tree);
-		ok(!words.includes('另选会单独计费'), 'no billing note');
-		ok(!words.includes('最近判定'), 'no last-judgement row');
-		ok(!words.includes('暂无'), 'and none of its empty-state text');
-		ok(!words.includes('凭据引用'), 'no credential-reference row');
-		ok(!words.includes('已配置'), 'no credential badge');
-		ok(!words.includes('复用你正在用的模型'), 'no follow-route caption sentence');
-		ok(!words.includes('用专用模型判定'), 'and no JEV-route caption sentence');
-		ok(!words.includes('还没配置凭据'), 'no must-configure-credential line');
-	}
+	const a = render({ draft: draftWith(FOLLOW) });
+	const words = textOf(a);
+	ok(!words.includes('另选会单独计费'), 'no billing note');
+	ok(!words.includes('最近判定'), 'no last-judgement row');
+	ok(!words.includes('凭据引用'), 'no credential-reference row');
+	ok(!words.includes('已配置'), 'no credential badge');
+	ok(!words.includes('判官来源'), 'no 判官来源 row');
+	ok(!words.includes('高级设置'), 'no collapsible 高级设置 row');
 	for (const key of ['settings.billingNote', 'settings.lastVerdict', 'settings.noVerdict', 'settings.allow', 'settings.deny', 'settings.credential', 'settings.configured', 'settings.unconfigured', 'settings.apiKeyRef', 'settings.credentialHintJev', 'settings.credentialHintLlm', 'settings.credentialMissing', 'settings.credentialMissingHint', 'settings.sourceFollowHint', 'settings.sourceJevHint', 'settings.modelCustom', 'settings.modelCustomLabel', 'settings.modelCustomHint', 'settings.modelCustomPlaceholder', 'settings.modelJevDefault', 'settings.modelSessionModel', 'settings.sourceField', 'settings.saved', 'settings.unsaved', 'settings.saving']) {
 		ok(!(key in dicts.zh), 'the dictionary no longer carries ' + key);
 		ok(!(key in dicts.en), 'nor its English copy: ' + key);
 	}
-	eq(all(b, (node) => hasClass(node, 'Cp8sVz_badge')).length, 0, 'no badge element survives');
-	eq(all(b, (node) => hasClass(node, 'Cp8sVz_meta')).length, 0, 'no meta line survives');
-	// The model name is not repeated in the source row: 判官模型 belongs to branch A.
-	eq(textOf(rowByLabel(b, '判官来源')), '判官来源跟随当前模型JEV 专用判官', 'the source row names no model');
+	eq(all(a, (node) => hasClass(node, 'Cp8sVz_badge')).length, 0, 'no badge element survives');
+	eq(all(a, (node) => hasClass(node, 'Cp8sVz_meta')).length, 0, 'no meta line survives');
 }
 
 // ===========================================================================
-// 8. 高级设置 starts collapsed, prints its numbers shut, and opens in place.
+// 6. Flat timing row layout check (no disclosure).
 // ===========================================================================
 {
-	const collapsed = render({ draft: draftWith({ backend: 'jev' }), advanced: undefined });
-	const disclosures = buttons(collapsed).filter((node) => node.props?.['aria-expanded'] !== undefined && textOf(node).includes('高级设置'));
-	eq(disclosures.length, 1, 'there is one 高级设置 disclosure');
-	eq(disclosures[0].props['aria-expanded'], false, 'and it starts collapsed');
-	eq(advancedBox(collapsed), undefined, 'collapsed means no field stack is in the tree at all');
-	const summary = textOf(disclosures[0]);
-	ok(summary.includes('超时') && summary.includes(String(JEV_VALUES.timeoutMs)), 'the shut row prints the timeout it hides');
-	ok(summary.includes('放行阈值') && summary.includes('改动上限'), 'and the two thresholds, on the JEV branch');
-	ok(summary.includes('▸'), 'and points down-right, the design closed marker');
-	const expanded = render({ draft: draftWith({ backend: 'jev' }), advanced: true });
-	const openRow = buttons(expanded).filter((node) => node.props?.['aria-expanded'] !== undefined && textOf(node).includes('高级设置'))[0];
-	eq(openRow.props['aria-expanded'], true, 'opened, the disclosure says so');
-	ok(textOf(openRow).includes('▴'), 'and the marker flips');
-	eq(openRow.props['aria-controls'], 'dsh-cursor-modes-settings-advanced', 'the disclosure names the body it opens');
-	eq(advancedBox(expanded).props.id, 'dsh-cursor-modes-settings-advanced', 'and the body carries that id');
-	// The follow branch's summary names only what it reads.
-	const followShut = render({ draft: draftWith(FOLLOW), advanced: undefined });
-	const followFoot = buttons(followShut).filter((node) => node.props?.['aria-expanded'] !== undefined && textOf(node).includes('高级设置'))[0];
-	ok(textOf(followFoot).includes('超时'), 'the follow summary prints its timeout');
-	ok(!textOf(followFoot).includes('放行阈值'), 'and none of the thresholds it does not read');
-	eq(followFoot.props['aria-expanded'], false, 'still starting shut on that branch');
+	const tree = render({ draft: draftWith(FOLLOW) });
+	const timing = all(tree, (node) => hasClass(node, 'Cp8sVz_timingRow'));
+	eq(timing.length, 1, 'renders one flat timing row');
+	eq(buttons(timing[0]).filter((node) => node.props?.['aria-expanded'] !== undefined).length, 0, 'no disclosure button in timing row');
+	ok(textOf(timing[0]).includes('超时设置') && textOf(timing[0]).includes('ms'), 'timeout label and ms unit share the row');
+	ok(textOf(timing[0]).includes('超时后行为') && textOf(timing[0]).includes('拦截') && textOf(timing[0]).includes('放行'), 'onTimeout segmented toggle shares the same row');
 }
 
 // ===========================================================================
-// 9. Every input is one labelled control, and the busy state locks them.
+// 7. Busy state locks switch, model picker, timeout input, and onTimeout toggle.
 // ===========================================================================
 {
-	const open = render({ draft: draftWith({ backend: 'jev' }), advanced: true });
-	const boxes = inputs(open);
-	eq(boxes.length, 6, 'six boxes: three thresholds and the three connection fields');
-	eq(boxes.filter((node) => typeof node.props['aria-label'] !== 'string' || node.props['aria-label'] === '').length, 0, 'every box carries an aria-label');
-	eq(boxes.filter((node) => node.props.onBlur === undefined).length, 0, 'and saves on blur');
-	eq(all(open, (node) => node.type === 'label').length >= 3, true, 'the connection rows are real labels, so a click focuses the box');
-	const busy = render({ draft: draftWith({ backend: 'jev' }), advanced: true, busy: true });
-	eq(inputs(busy).filter((node) => node.props.disabled === true).length, 6, 'while a write is in flight every box is disabled');
-	eq(all(busy, (node) => node.props?.role === 'switch')[0].props.disabled, true, 'and the switch too');
-	const failed = render({ draft: draftWith({ backend: 'jev' }), error: 'gate apiKey must be a string' });
+	const busy = render({ draft: draftWith(FOLLOW), busy: true });
+	eq(inputs(busy).filter((node) => node.props.disabled === true).length, 1, 'timeout input is disabled while busy');
+	eq(all(busy, (node) => node.props?.role === 'switch')[0].props.disabled, true, 'switch is disabled while busy');
+	const modelRow = rowByLabel(busy, '判官模型');
+	eq(all(modelRow, (node) => node.type === primitives.Menu)[0].props.anchor.props.disabled, true, 'model dropdown is disabled while busy');
+	eq(buttons(all(busy, (node) => node.props?.role === 'group')[0]).every((b) => b.props.disabled === true), true, 'onTimeout toggle buttons are disabled while busy');
+}
+{
+	const failed = render({ draft: draftWith(FOLLOW), error: 'gate apiKey must be a string' });
 	const alert = all(failed, (node) => node.props?.role === 'alert')[0];
 	ok(alert !== undefined, 'a refused write is shown, not swallowed');
 	eq(textOf(alert), 'gate apiKey must be a string', 'with the host message verbatim');
 	const loading = render({ view: null, draft: null });
-	eq(textOf(all(loading, (node) => node.props?.role === 'alert')[0]), '读取中…', 'and the first paint says it is reading');
+	const loadingEl = all(loading, (node) => node.props?.role === 'status')[0];
+	ok(loadingEl !== undefined, 'loading state uses role=status instead of alert');
+	eq(loadingEl?.props?.className, 'Cp8sVz_loading', 'loading state uses tertiary quiet class instead of error red');
+	eq(all(loading, (node) => node.props?.role === 'alert').length, 0, 'loading state never renders an error alert');
+	eq(textOf(loadingEl), '读取中…', 'and the first paint says it is reading');
 }
 
 // ===========================================================================
@@ -504,7 +394,7 @@ const keyBox = (tree) => inputs(tree).find((node) => node.props.type === 'passwo
 	const zhKeys = Object.keys(dicts.zh).sort();
 	const enKeys = Object.keys(dicts.en).sort();
 	eq(zhKeys, enKeys, 'both dictionaries carry the same keys, so no card falls back to a raw key');
-	eq(enKeys.length, 69, 'the namespace has the sixty-nine keys the four seats and the 会话记忆 section read');
+	eq(enKeys.length, 90, 'the namespace has the ninety keys the seats and unified cursor-modes section read');
 	const zhFile = JSON.parse(readFileSync(resolve(here, 'locale', 'zh.json'), 'utf8'));
 	const enFile = JSON.parse(readFileSync(resolve(here, 'locale', 'en.json'), 'utf8'));
 	const entries = (object) => Object.keys(object).sort().map((key) => [key, object[key]]);
@@ -527,8 +417,8 @@ const keyBox = (tree) => inputs(tree).find((node) => node.props.type === 'passwo
 	}
 	eq(te('settings.sourceFollow'), 'Use current model', 'the English source label is real English');
 	eq(te('settings.sourceJev'), 'Dedicated JEV judge', 'the English JEV label matches the design wording');
-	eq(dicts.zh[tab.options.label()], 'Cursor Plan 委派门禁', 'the settings tab is labelled Cursor Plan 委派门禁');
-	eq(dicts.en[tab.options.label()], 'Cursor Plan delegation gate', 'and its English label says the same');
+	eq(dicts.zh[tab.options.label()], 'cursor-modes', 'the settings section is labelled cursor-modes');
+	eq(dicts.en[tab.options.label()], 'cursor-modes', 'and its English label says the same');
 	eq(dicts.zh['settings.desc'].split(BT).length, 5, 'the description carries exactly two inline code spans');
 	ok(dicts.en['settings.desc'].includes(BT + 'subagent' + BT) && dicts.en['settings.desc'].includes(BT + 'send_message' + BT),
 		'both languages mark the same two tools');

@@ -554,8 +554,8 @@ eq(describedOk.status, 200, '/describe answers 200');
 eq(describedOk.body.ok, true, '/describe is ok when the namespace is listed');
 eq(describedOk.body.value.ns, 'cursor-modes', '/describe names the merged namespace');
 eq(describedOk.body.value.values.timeoutMs, 4000, '/describe serves the live values, not the defaults');
-eq(Object.keys(describedOk.body.value.defaults), ['enabled', 'backend', 'model', 'baseUrl', 'timeoutMs', 'allowConfidence', 'workReject', 'apiKeyRef'], '/describe carries every deployment default except the key');
-eq(Object.keys(describedOk.body.value.values), ['enabled', 'backend', 'model', 'baseUrl', 'timeoutMs', 'allowConfidence', 'workReject', 'apiKeyRef'], '/describe serves every stored gate field except the key');
+eq(Object.keys(describedOk.body.value.defaults), ['enabled', 'backend', 'model', 'baseUrl', 'timeoutMs', 'onTimeout', 'allowConfidence', 'workReject', 'apiKeyRef'], '/describe carries every deployment default except the key');
+eq(Object.keys(describedOk.body.value.values), ['enabled', 'backend', 'model', 'baseUrl', 'timeoutMs', 'onTimeout', 'allowConfidence', 'workReject', 'apiKeyRef'], '/describe serves every stored gate field except the key');
 eq(describedOk.body.value.apiKeyConfigured, false, '/describe answers the key as one boolean, and nothing is stored here');
 ok(!JSON.stringify(describedOk.body).includes('"apiKey":'), '/describe carries no apiKey member at all, in values or in defaults');
 eq(describedOk.body.value.credential, { ref: 'OPENROUTER_API_KEY', configured: false }, '/describe reports the credential as a boolean, never a secret');
@@ -684,7 +684,7 @@ if (z !== null) {
 	eq(deployed.issues, undefined, 'the shipped deployment config validates clean');
 	const volatileWrite = Symbol.for('cosmokit.volatile.write');
 	ok(volatileWrite in deployed.value.gate, 'the gate arrives as a volatile reference from 0.1.7');
-	eq(deployed.value.gate.get(), { enabled: true, backend: 'llm', model: '', baseUrl: 'http://127.0.0.1:7899/api/v1', timeoutMs: 4000, allowConfidence: 0.8, workReject: 0.2, apiKeyRef: 'OPENROUTER_API_KEY', apiKey: '' }, 'the volatile reference carries all nine fields with the deployment override kept');
+	eq(deployed.value.gate.get(), { enabled: true, backend: 'llm', model: '', baseUrl: 'http://127.0.0.1:7899/api/v1', timeoutMs: 4000, onTimeout: 'deny', allowConfidence: 0.8, workReject: 0.2, apiKeyRef: 'OPENROUTER_API_KEY', apiKey: '' }, 'the volatile reference carries all ten fields with the deployment override kept');
 	ok(!!standard.validate({ gate: { allowConfidence: 5 } }).issues, 'allowConfidence above 1 is refused by the schema');
 	ok(!!standard.validate({ gate: { timeoutMs: 0 } }).issues, 'timeoutMs below 1 is refused by the schema');
 	// SettingsForms.describe() keys on this projection — a verbatim copy of the
@@ -714,8 +714,8 @@ if (z !== null) {
 	}
 	const form = volatileForm(new z(index.Config.toJSON()));
 	ok(form !== undefined, 'a Config without volatile fields is invisible to describe()');
-	eq(Object.keys(form.dict), ['gate'], 'only the gate block is editable — defaultSection stays reserved');
-	eq(Object.keys(form.dict.gate.dict), ['enabled', 'backend', 'model', 'baseUrl', 'timeoutMs', 'allowConfidence', 'workReject', 'apiKeyRef', 'apiKey'], 'the settings form projects all nine gate fields, in order');
+	eq(Object.keys(form.dict), ['gate', 'enablement'], 'gate and enablement are editable — defaultSection and compaction stay reserved');
+	eq(Object.keys(form.dict.gate.dict), ['enabled', 'backend', 'model', 'baseUrl', 'timeoutMs', 'onTimeout', 'allowConfidence', 'workReject', 'apiKeyRef', 'apiKey'], 'the settings form projects all ten gate fields, in order');
 	const bare = z.object({ gate: z.object({ enabled: z.boolean().default(false) }) });
 	eq(volatileForm(new z(bare.toJSON())), undefined, 'counter-proof: the same shape without .volatile() yields no form');
 	// A card write, as the Loader commits it: the reference updates in place, so
@@ -840,7 +840,7 @@ if (clientSpec !== null) {
 		if (name === '@deepseek-ai/dsh-client-ui-primitives') return primitives;
 		throw new Error('the client asked for an unexpected module: ' + name);
 	});
-	eq(Object.keys(client).sort(), ['BUILD_BRIDGE', 'BUILD_TARGETS', 'MODE_BRIDGE', 'MODE_IDS', 'PENDING_BRIDGE', 'apply', 'createBuild', 'createSelection', 'currentMode', 'gateCardHelpers', 'inject', 'locales', 'pendingOverride'], 'the client exports the thirteen names the host and the self-check read');
+	eq(Object.keys(client).sort(), ['BUILD_BRIDGE', 'BUILD_TARGETS', 'MODE_BRIDGE', 'MODE_IDS', 'PENDING_BRIDGE', 'apply', 'createBuild', 'createSelection', 'currentMode', 'enablementHelpers', 'gateCardHelpers', 'inject', 'locales', 'pendingOverride'], 'the client exports the fourteen names the host and the self-checks read');
 
 	// --- the vocabulary the two halves must agree on -----------------------
 	eq(client.BUILD_TARGETS, { multi: 'multi', default: 'default' }, 'the client build targets are the merged ids');
@@ -882,12 +882,12 @@ if (clientSpec !== null) {
 		}
 	};
 	client.apply(clientCtx);
-	eq(registered.map((entry) => entry.options.name).sort(), ['conversation.chat.node', 'conversation.chat.turnTail', 'conversation.input.left', 'settings.plugins.tab', 'settings.section'], 'the merged client takes five seats: the four older ones plus the 会话记忆 settings section');
+	eq(registered.map((entry) => entry.options.name).sort(), ['conversation.chat.node', 'conversation.chat.turnTail', 'conversation.input.left', 'settings.section'], 'the merged client takes four seats: chat node, turnTail, input chip, and unified cursor-modes settings.section');
 	eq(localeCall.namespace, 'cursorModes', 'the two retired dictionaries merged into one namespace');
 	const zh = localeCall.dictionaries.zh;
 	const en = localeCall.dictionaries.en;
 	eq(Object.keys(zh).sort(), Object.keys(en).sort(), 'both dictionaries carry the same keys, so no card falls back to a raw key');
-	eq(Object.keys(en).length, 69, 'the merged dictionary has the 69 keys the cards and memory section read');
+	eq(Object.keys(en).length, 90, 'the merged dictionary has the 90 keys the cards and unified settings section read');
 	eq(en['card.expand'], 'Show full plan', 'the English expand label');
 	eq(en['card.view'], 'View Plan', 'the English view label');
 	eq(en['card.buildMulti'], 'Build in Multitask', 'the English label of the left Build button');
@@ -904,12 +904,12 @@ if (clientSpec !== null) {
 		hookIndex = 0;
 		return turnTail.component(props);
 	};
-	const settingsTab = registered.find((entry) => entry.options.name === 'settings.plugins.tab');
+	const settingsSection = registered.find((entry) => entry.options.name === 'settings.section');
 	const chipSeat = registered.find((entry) => entry.options.name === 'conversation.input.left');
 	const noticeSeat = registered.find((entry) => entry.options.name === 'conversation.chat.node');
 	eq(turnTail.options.id, 'cursor-modes', 'the turn-tail entry declares the merged id');
-	eq(settingsTab.options.id, 'cursor-modes', 'the settings tab is the merged namespace');
-	eq(settingsTab.options.order, 20, 'the settings tab keeps its plugin order, so it stays in its slot position');
+	eq(settingsSection.options.id, 'cursor-modes', 'the settings section is the unified cursor-modes id');
+	eq(settingsSection.options.order, 98, 'the settings section lands before unrestricted (99) and better-sidebar (100)');
 	eq(chipSeat.options.id, 'mode-chip', 'the composer chip keeps its id');
 	ok(typeof chipSeat.options.inject === 'function', 'the chip seat injects its own selection handle');
 	const clientSrc = readFileSync(resolve(here, 'lib', 'client.js'), 'utf8');

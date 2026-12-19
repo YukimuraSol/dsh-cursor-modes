@@ -32,6 +32,7 @@
     "lib/planfile.js",
     "lib/delegation-gate.js",
     "lib/gate-settings.js",
+    "lib/enablement.js",
     "lib/create-plan-fold.js",
     "lib/cursor-plan.js",
     "lib/subagent-scope.js",
@@ -74,7 +75,8 @@
     "self-check-workstyle.mjs",
     "self-check-code-intel.mjs",
     "self-check-memory.mjs",
-    "self-check-compaction.mjs"
+    "self-check-compaction.mjs",
+    "self-check-minimal.mjs"
   ],
   "dsh": {
     "bundle": {

@@ -69,15 +69,17 @@ const PROMPT_EXPORTS = [
 	'UI_BLOCK_SENTENCE_WITHOUT_TOOL',
 	'MODE_RULES',
 	'CREATE_PLAN_DESCRIPTION',
+	'buildExemptionSentence',
+	'buildModeRules',
 	'policyText'
 ];
 for (const name of PROMPT_EXPORTS) ok(Object.hasOwn(prompts, name), 'prompts.js exports ' + name);
 for (const name of PROMPT_EXPORTS.slice(0, 4)) eq(typeof prompts[name], 'string', name + ' is a string');
-// Exactly these five, and no second plan prompt: a CONTINUE_PROMPT reappearing
-// here is precisely the regression this change fixes (two sets = two cache
-// misses per entry), so a sixth name has to be a deliberate, argued change.
-eq(Object.keys(prompts).sort().join(','), PROMPT_EXPORTS.slice().sort().join(','), 'prompts.js exports exactly these five names');
+// Exactly these seven names, and no second plan prompt (CONTINUE_PROMPT stays gone).
+eq(Object.keys(prompts).sort().join(','), PROMPT_EXPORTS.slice().sort().join(','), 'prompts.js exports exactly these seven names');
 ok(!Object.hasOwn(prompts, 'CONTINUE_PROMPT'), 'the continuation set is gone: plan mode renders one section for its whole life');
+eq(typeof prompts.buildExemptionSentence, 'function', 'buildExemptionSentence is a function');
+eq(typeof prompts.buildModeRules, 'function', 'buildModeRules is a function');
 eq(typeof prompts.policyText, 'function', 'policyText is still a function');
 // 2026-11-29: renderChecklist went with the todos handover it served. Keeping it
 // would be a second way to say "here is your checklist" that nothing calls.
@@ -115,22 +117,44 @@ const TOGGLE_LINES = [
 	'- ' + tick('list_pages') + ' —— 列出浏览器扩展正在上报的标签页，配合 ' + tick('capture_page') + ' 使用。',
 	'- ' + tick('capture_page') + ' —— 抓取网页素材。'
 ].join('\n');
+const EDIT_FULL = '- ' + tick('edit') + ' —— 对计划文档、现有的 ' + tick('~/.dsh/ui-blocks/*.uiblock') + ' 或 ' + tick('~/.dsh/ui-captures/') + ' 下生成的材料进行有针对性的修改。';
+const WRITE_FULL = '- ' + tick('write') + ' —— 替换上述文件之一。';
+const EDIT_CLEAN = '- ' + tick('edit') + ' —— 对计划文档进行有针对性的修改。';
+const WRITE_CLEAN = '- ' + tick('write') + ' —— 替换计划文档。';
+const BROWSER_LINE = '- 对内置浏览器的部分操作。';
 const WITHOUT_TOOL = [
 	'以下几种非只读操作不属于执行，是被允许的。在 plan 模式下，允许以下操作用来协助 plan：',
 	'- ' + tick('create_plan') + ' —— 编写计划文档本身；计划是规划产物，不是对系统的更改。',
-	'- ' + tick('edit') + ' —— 对计划文档、现有的 ' + tick('~/.dsh/ui-blocks/*.uiblock') + ' 或 ' + tick('~/.dsh/ui-captures/') + ' 下生成的材料进行有针对性的修改。',
-	'- ' + tick('write') + ' —— 替换上述文件之一。',
-	'- 对内置浏览器的部分操作。'
+	EDIT_CLEAN,
+	WRITE_CLEAN,
+	BROWSER_LINE
 ].join('\n');
-const FULL_SENTENCE = WITHOUT_TOOL.replace('- ' + tick('edit'), TOGGLE_LINES + '\n- ' + tick('edit'));
-eq(prompts.UI_BLOCK_SENTENCE_WITHOUT_TOOL, WITHOUT_TOOL, 'the tool-free exemption is verbatim');
+const FULL_SENTENCE = [
+	'以下几种非只读操作不属于执行，是被允许的。在 plan 模式下，允许以下操作用来协助 plan：',
+	'- ' + tick('create_plan') + ' —— 编写计划文档本身；计划是规划产物，不是对系统的更改。',
+	TOGGLE_LINES,
+	EDIT_FULL,
+	WRITE_FULL,
+	BROWSER_LINE
+].join('\n');
+eq(prompts.UI_BLOCK_SENTENCE_WITHOUT_TOOL, WITHOUT_TOOL, 'the tool-free exemption is verbatim (clean of ui-blocks/ui-captures)');
 eq(prompts.UI_BLOCK_SENTENCE, FULL_SENTENCE, 'the full exemption is verbatim');
-// The teeth: one substitution is all the section needs to swap variants, so the
-// two strings may differ by those three lines and by nothing else.
+eq(prompts.buildExemptionSentence({ hasUiBlock: true, hasAiBrowser: true }), FULL_SENTENCE, '4-matrix (true, true) matches full sentence verbatim');
+eq(prompts.buildExemptionSentence({ hasUiBlock: false, hasAiBrowser: true }), WITHOUT_TOOL, '4-matrix (false, true) drops ui-block tools and paths');
 eq(
-	prompts.UI_BLOCK_SENTENCE.replace(TOGGLE_LINES + '\n', ''),
-	prompts.UI_BLOCK_SENTENCE_WITHOUT_TOOL,
-	'the two variants differ by exactly the three ui-block lines'
+	prompts.buildExemptionSentence({ hasUiBlock: true, hasAiBrowser: false }),
+	FULL_SENTENCE.replace('\n' + BROWSER_LINE, ''),
+	'4-matrix (true, false) drops browser line only'
+);
+eq(
+	prompts.buildExemptionSentence({ hasUiBlock: false, hasAiBrowser: false }),
+	WITHOUT_TOOL.replace('\n' + BROWSER_LINE, ''),
+	'4-matrix (false, false) drops both ui-block and browser lines/paths'
+);
+eq(
+	prompts.buildModeRules({ hasUiBlock: true, hasAiBrowser: true }),
+	prompts.MODE_RULES,
+	'buildModeRules(true, true) returns MODE_RULES byte-identically'
 );
 eq(
 	count(prompts.UI_BLOCK_SENTENCE, TOGGLE_LINES),
@@ -138,15 +162,13 @@ eq(
 	'the removed three-line block occurs once, so the swap cannot delete more than intended'
 );
 ok(prompts.UI_BLOCK_SENTENCE.includes(tick('create_ui_block')), 'the full variant names the ui-block tool, which is why the swap exists');
-for (const gone of ['create_ui_block', 'list_pages', 'capture_page']) {
-	ok(!WITHOUT_TOOL.includes(tick(gone)), 'the tool-free variant never names the absent tool: ' + gone);
+for (const gone of ['create_ui_block', 'list_pages', 'capture_page', 'ui-blocks', 'ui-captures']) {
+	ok(!WITHOUT_TOOL.includes(gone), 'the tool-free variant never names absent tool/path: ' + gone);
 }
-ok(WITHOUT_TOOL.includes(tick('~/.dsh/ui-blocks/*.uiblock')), 'the tool-free variant still allows revising an existing draft');
-ok(WITHOUT_TOOL.includes(tick('~/.dsh/ui-captures/')), 'both variants allow generated material under ui-captures');
 ok(WITHOUT_TOOL.includes('进行有针对性的修改'), 'both variants say the change is targeted');
 ok(WITHOUT_TOOL.includes(tick('create_plan')), 'the tool-free variant keeps the plan document half');
 ok(WITHOUT_TOOL.endsWith('。'), 'the tool-free variant ends on a full stop');
-ok(WITHOUT_TOOL.includes('对内置浏览器的部分操作'), 'both variants leave the in-product browser tools alone');
+ok(WITHOUT_TOOL.includes('对内置浏览器的部分操作'), 'both variants with browser leave the in-product browser tools alone');
 eq(count(WITHOUT_TOOL, '允许以下操作用来协助 plan'), 1, 'the tool-free variant states the rule once');
 ok(!WITHOUT_TOOL.includes(', 。'), 'no orphaned comma left behind');
 ok(!WITHOUT_TOOL.includes('\n\n'), 'the paragraph is still one block, not two');

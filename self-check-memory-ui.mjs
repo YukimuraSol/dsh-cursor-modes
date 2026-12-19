@@ -170,10 +170,12 @@ function call(route, url, method = 'GET') {
 {
 	const client = readFileSync(join(here, 'lib/client.js'), 'utf8');
 	ok(client.includes('name: "settings.section"'), 'the client registers a settings.section');
-	ok(client.includes('id: "session-memory"'), 'with the session-memory id');
-	const orderMatch = /id: "session-memory",\s*order: (\d+)/.exec(client);
-	eq(orderMatch?.[1], '99', 'and the order that places it after 归档会话 and before 侧边卡片');
-	ok(/label: \(\) => t\("memory\.label"\)/.test(client), 'the label comes from the dictionary, not a literal');
+	ok(client.includes('id: "cursor-modes"'), 'with the unified cursor-modes id');
+	ok(!client.includes('name: "settings.plugins.tab"'), 'settings.plugins.tab registration is removed');
+	ok(!client.includes('id: "session-memory"'), 'standalone session-memory section is removed');
+	const orderMatch = /id: "cursor-modes",\s*order: (\d+)/.exec(client);
+	eq(orderMatch?.[1], '98', 'and the order that places it before unrestricted (99) and 侧边卡片 (100)');
+	ok(/label: \(\) => t\("cm\.label"\)/.test(client), 'the label comes from the dictionary, not a literal');
 	ok(client.includes('locale: NS'), 'the registration declares its locale namespace');
 	ok(!/VOzbGW_/.test(client), 'the client never styles an official shell class');
 
@@ -202,7 +204,7 @@ function call(route, url, method = 'GET') {
 	ok(/aria-expanded/.test(client) && client.includes('setCollapsed((current) =>'), 'the group head is an aria-expanded toggle');
 	ok(!/withinRange/.test(client), 'the time-window predicate is gone');
 	ok(!/setRange/.test(client) && !/value: range/.test(client), 'and so is the state its select was bound to');
-	ok(/memoryAge\(row\.createdAt, now\)/.test(client), 'the row still prints its own relative age');
+	ok(!/className: "cm-mem_rowMeta"/.test(client), 'the session-memory list row omits the noisy age/path meta line');
 	for (const key of ['memory.timeAll', 'memory.timeDay', 'memory.timeWeek', 'memory.timeMonth']) {
 		ok(!client.includes('"' + key + '"'), 'no dictionary entry is left for the removed filter: ' + key);
 		ok(!zh.includes(key) && !en.includes(key), 'and neither dictionary keeps it: ' + key);
