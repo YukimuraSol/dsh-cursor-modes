@@ -912,6 +912,9 @@ if (clientSpec !== null) {
 	eq(settingsTab.options.order, 20, 'the settings tab keeps its plugin order, so it stays in its slot position');
 	eq(chipSeat.options.id, 'mode-chip', 'the composer chip keeps its id');
 	ok(typeof chipSeat.options.inject === 'function', 'the chip seat injects its own selection handle');
+	const clientSrc = readFileSync(resolve(here, 'lib', 'client.js'), 'utf8');
+	ok(clientSrc.includes('listClassName: styles.menu'), 'ModeSwitch scopes its menu card via listClassName');
+	ok(clientSrc.includes('.dms_menu.dms_menu{width:max-content;min-width:min(112px,calc(100vw - 24px))}'), 'mode menu overrides default 144px min-width without affecting other menus');
 
 	// --- the switch notice row ---------------------------------------------
 	// The shipped projection files a non-user source under `context`, which
