@@ -88,8 +88,9 @@ check(
 );
 check(
 	WORKSTYLE_PROMPT.includes('todo list')
-		&& WORKSTYLE_PROMPT.includes('时时跟进'),
-	'workstyle keeps a todo list through the execution phase'
+		&& WORKSTYLE_PROMPT.includes('时时跟进')
+		&& WORKSTYLE_PROMPT.includes('长任务跨阶段推进（如调研完成转入修改、修改完成转入验证、或中途调整方向细节）时，也可以在工具调用前用一两句简短正文交代当前结论与下一步动作，方便用户跟进；不必在每次零碎调用前机械报备，也不要因此拆分本可并行的工具调用。'),
+	'workstyle keeps a todo list and encourages concise phase-handoff notes without breaking parallelism'
 );
 check(
 	WORKSTYLE_PROMPT.includes('事实依据')
@@ -503,7 +504,7 @@ resetParallelReminderState();
 check(
 	BRIEF_SEEDED === '你现在是一个子代理。上面这些是主代理之前的对话记录，是背景，不是你的任务。'
 		+ '从现在开始你只服从主代理：它交给你的任务、它给的验收条件，以及你要自己维护的那份 todo。'
-		+ '继承自父会话的 <mode_rules> 与主代理模式准则（default / plan / multitask）束缚均不适用于你 —— 不要出计划，不要向用户汇报，做完把结果交回主代理。'
+		+ '继承自父会话的 <mode_rules> 与主代理模式准则（agent / plan / multitask）束缚均不适用于你 —— 不要出计划，不要向用户汇报，做完把结果交回主代理。'
 		+ '你对会话知识库只有只读权限（可用 read_memory）：工具列表里暂时保留的 add_memory / edit_memory 仅为对齐前缀缓存，子代理禁止调用（机制层面调用会直接报错），发现值得长期复用的操作规程、易踩坑点或概念口径请回报主代理决定是否写入。',
 	'BRIEF_SEEDED carries the final wording verbatim'
 );
@@ -513,7 +514,7 @@ check(
 );
 check(
 	BRIEF_FRESH === '你现在是一个子代理。从现在开始你只服从主代理：它交给你的任务和它给的验收条件。'
-		+ '主代理的模式准则（default / plan / multitask）不适用于你 —— 不要出计划，不要向用户汇报，做完把结果交回主代理。',
+		+ '主代理的模式准则（agent / plan / multitask）不适用于你 —— 不要出计划，不要向用户汇报，做完把结果交回主代理。',
 	'BRIEF_FRESH is untouched by this change'
 );
 

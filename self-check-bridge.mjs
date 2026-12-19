@@ -358,7 +358,7 @@ eq(builtOk.status, 200, 'a live agent accepts the build');
 eq(builtOk.body, { ok: true, value: { sessionId: 'chain', choice: 'multi', mode: 'multi', dispatched: false } }, 'the build reply names the choice and the mode, and reports that no plan file was stamped (none was sent)');
 eq(chainMessages.length, 1, 'a build steers exactly one message');
 eq(chainMessages[0].role, 'user', 'the steered message is a user message');
-eq(chainMessages[0].source.summary, 'The user clicked Build in Multi.', 'the steered message carries the bare build summary');
+eq(chainMessages[0].source.summary, 'The user clicked Build in Multitask.', 'the steered message carries the bare build summary');
 ok(sw.isBuildClick(chainMessages[0]) === true, 'the message switch.js sees IS a build click');
 ok(chainState.pending.has('chain'), 'the build route does NOT consume the staged mode — the inbox hook does');
 eq(chainMessages[0].content[0].text, build.buildText('multi'), 'the steered text is the host build text, verbatim');
@@ -374,8 +374,10 @@ ok(!chainState.pending.has('chain'), 'a second clear is still a no-op');
 // 5. The pure halves (absorbed from the retired mode-switch self-check)
 // ===========================================================================
 // --- isBuildClick ---------------------------------------------------------
-ok(sw.isBuildClick(clickOf('The user clicked Build in Multi.')) === true, 'a Multi build summary is a build click');
-ok(sw.isBuildClick(clickOf('The user clicked Build in Default.')) === true, 'a Default build summary is a build click');
+ok(sw.isBuildClick(clickOf('The user clicked Build in Multi.')) === true, 'a legacy Multi build summary is a build click');
+ok(sw.isBuildClick(clickOf('The user clicked Build in Multitask.')) === true, 'a Multitask build summary is a build click');
+ok(sw.isBuildClick(clickOf('The user clicked Build in Default.')) === true, 'a legacy Default build summary is a build click');
+ok(sw.isBuildClick(clickOf('The user clicked Build in Agent.')) === true, 'an Agent build summary is a build click');
 ok(sw.isBuildClick(clickOf('The user clicked "Build in Multi".')) === false, 'the quoted text is the message body, not the summary');
 ok(sw.isBuildClick(clickOf('The user clicked Build in Multi.', { kind: 'user' })) === false, 'the kind must be cursor-plan, not just the wording');
 ok(sw.isBuildClick(clickOf('The user clicked Build in Multi.', { form: 'summary' })) === false, 'the form must be notice');
@@ -387,8 +389,8 @@ ok(sw.isBuildClick(clickOf('The user switched this session to plan mode.')) === 
 // --- compositeNoticeText: the six sentences, one shape each ---------------
 eq(sw.compositeNoticeText('default', 'plan'), 'The user switched this session to plan mode.', 'entering plan from default names only the target');
 eq(sw.compositeNoticeText('default', 'multi'), 'The user switched this session to multitask mode.', 'entering multitask is the same one sentence: the budget line is gone (2026-11-16)');
-eq(sw.compositeNoticeText('plan', 'default'), 'The user switched this session back to the default mode.', 'returning to default is the back-to-default sentence');
-eq(sw.compositeNoticeText('multi', 'default'), 'The user switched this session back to the default mode.', 'returning to default from multitask is the same sentence');
+eq(sw.compositeNoticeText('plan', 'default'), 'The user switched this session back to agent mode.', 'returning to default is the back-to-agent sentence');
+eq(sw.compositeNoticeText('multi', 'default'), 'The user switched this session back to agent mode.', 'returning to default from multitask is the same sentence');
 eq(sw.compositeNoticeText('plan', 'multi'), 'The user switched this session from plan mode to multitask mode.', 'a cross-mode switch names the origin, because the leave notice was withdrawn');
 eq(sw.compositeNoticeText('multi', 'plan'), 'The user switched this session from multitask mode to plan mode.', 'the reverse cross-mode switch names its own origin');
 eq(sw.compositeNoticeText('plan', 'plan'), undefined, 'a no-op switch writes nothing');
@@ -499,17 +501,17 @@ eq(sw.selfTestSteps([null])[0].target, 'default', 'a null step entry degrades to
 // --- the two halves agree on the one build summary -----------------------
 eq(build.BUILD_TARGETS, { multi: 'multi', default: 'default' }, 'the host build targets are the merged ids');
 eq(Object.keys(build.BUILD_TARGETS).sort(), ['default', 'multi'], 'the build choices are default and multi, nothing else');
-eq(build.BUILD_LABELS, { multi: 'Build in Multi', default: 'Build in Default' }, 'the two button labels');
+eq(build.BUILD_LABELS, { multi: 'Build in Multitask', default: 'Build in Agent' }, 'the two button labels');
 ok(sw.isBuildClick(build.buildMessage('multi')) === true, 'the message the host steers IS the message the hook recognises');
 ok(sw.isBuildClick(build.buildMessage('default')) === true, 'both build messages are recognised');
-eq(build.buildMessage('multi').source.summary, 'The user clicked Build in Multi.', 'the summary is bare — only the body quotes the label');
+eq(build.buildMessage('multi').source.summary, 'The user clicked Build in Multitask.', 'the summary is bare — only the body quotes the label');
 const instruction = 'Implement the plan as specified. The plan file is in your context history; the plan body is NOT. Read it before you start, do NOT edit the plan file itself, and do NOT create a new plan — the plan file stays for reference.';
 const handoff = ' When you delegate, dispatch each worker with `subagent_fork` — the child already carries this conversation, so its prompt holds this job and its acceptance criteria, not the background it can already see. Give it the plan file path, the part it owns, and its own slice of the checklist written into the prompt — and have it read the plan file itself; never paste the plan body into a worker prompt. Start every worker prompt with this order: before you touch anything, write those items as your own todo list, then work through it in order and keep it current. Keep the checklist in the workers\' hands: do not write your own todo list in this conversation — the main thread assigns work and reports back.';
-// 2026-11-30: the reuse sentence is gone. Multi ends on the handoff.
-eq(build.buildText('multi'), 'The user clicked "Build in Multi". ' + instruction + handoff, 'the multi message, verbatim');
+// 2026-12-19: Agent Teams board branching is removed; Multitask always uses PLAN_HANDOFF.
+eq(build.buildText('multi'), 'The user clicked "Build in Multitask". ' + instruction + handoff, 'the multi message, verbatim');
 const defaultTail = ' Start by turning the plan\'s execution-checklist section into your own todo list (`todo_write`), then execute it.';
-eq(build.buildText('default'), 'The user clicked "Build in Default". ' + instruction + defaultTail, 'the default message, verbatim, with the checklist sentence and no handoff');
-eq(build.buildText('default').includes(handoff), false, 'only Build in Multi carries the delegation handoff');
+eq(build.buildText('default'), 'The user clicked "Build in Agent". ' + instruction + defaultTail, 'the default message, verbatim, with the checklist sentence and no handoff');
+eq(build.buildText('default').includes(handoff), false, 'only Build in Multitask carries the delegation handoff');
 ok(build.buildText('multi').includes('its own slice of the checklist written into the prompt'), 'multi hands each worker its checklist slice in the prompt, not through a tool argument');
 ok(build.buildText('multi').includes('write those items as your own todo list'), 'multi orders the worker to build its own todo list first');
 ok(build.buildText('multi').includes('keep it current'), 'and to keep that list current while it works');
@@ -518,21 +520,13 @@ ok(build.buildText('multi').includes('do not write your own todo list in this co
 ok(build.buildText('default').includes('execution-checklist section into your own todo list'), 'default asks for its OWN todo list, from the body section');
 ok(build.buildText('default').includes('do not write your own todo list') === false, 'default never tells the agent to keep its list elsewhere');
 ok(build.buildText('multi').includes('do NOT edit the plan file itself'), 'the build instruction still forbids editing the plan file');
-const handoffBoard = ' When you delegate, give each worker the plan file path and the part it owns, and have it read the plan file itself; never paste the plan body into a worker prompt. Put the checklist on the shared task board with `team_task_create`, and tell each worker to claim its item there and keep the board updated — do not write your own todo list in this conversation.';
-eq(build.buildText('multi', true), 'The user clicked "Build in Multi". ' + instruction + handoffBoard, 'the multi message on a host WITH the shared task board, verbatim');
-eq(build.buildText('multi', true).includes('as the subagent `todos` argument'), false, 'the board variant drops the todos-argument half-sentence');
-eq(build.buildText('multi', true).includes('do not write your own todo list in this conversation'), true, 'both variants keep the main thread out of the todo list');
-eq(build.buildText('default', true), build.buildText('default'), 'the board never changes Build in Default');
-ok(build.buildText('multi', true).length < build.buildText('multi').length, 'the board variant is the shorter of the two');
-// The two variants differ ONLY in their middle half-sentence (2026-11-30: the
-// shared reuse tail that used to close both is gone).
-eq(Buffer.byteLength(build.buildText('multi'), 'utf8'), 970, 'the no-board Multi message is 970 bytes');
-eq(Buffer.byteLength(build.buildText('multi', true), 'utf8'), 621, 'the board Multi message is 621 bytes');
-ok(build.buildText('multi').startsWith('The user clicked "Build in Multi". ' + instruction), 'both variants share the verbatim opening');
-ok(build.buildText('multi').endsWith('the main thread assigns work and reports back.'), 'the no-board variant ends on the handoff itself');
-ok(build.buildText('multi', true).endsWith('do not write your own todo list in this conversation.'), 'the board variant ends on its own handoff');
-eq(build.buildText('multi').includes('rewrite only its description'), false, 'the retired reuse note is gone from both Multi variants');
-eq(build.buildText('default').includes('rewrite only its description'), false, 'Build in Default never carried it');
+eq(build.buildText('multi', true), build.buildText('multi'), 'passing onBoard=true no longer branches to a team board variant');
+eq(build.buildText('multi', true).includes('team_task_create'), false, 'Build in Multitask never mentions team_task_create');
+eq(build.buildText('default', true), build.buildText('default'), 'the board never changes Build in Agent');
+ok(build.buildText('multi').startsWith('The user clicked "Build in Multitask". ' + instruction), 'Multitask shares the verbatim opening');
+ok(build.buildText('multi').endsWith('the main thread assigns work and reports back.'), 'Multitask ends on the handoff itself');
+eq(build.buildText('multi').includes('rewrite only its description'), false, 'the retired reuse note is gone from Multitask');
+eq(build.buildText('default').includes('rewrite only its description'), false, 'Build in Agent never carried it');
 
 // ===========================================================================
 // 6. The settings seam: namespace, prefix, describe/mutate/status
@@ -893,16 +887,16 @@ if (clientSpec !== null) {
 	const zh = localeCall.dictionaries.zh;
 	const en = localeCall.dictionaries.en;
 	eq(Object.keys(zh).sort(), Object.keys(en).sort(), 'both dictionaries carry the same keys, so no card falls back to a raw key');
-	eq(Object.keys(en).length, 74, 'the merged dictionary has the seventy-four keys the four cards and the memory section read');
+	eq(Object.keys(en).length, 69, 'the merged dictionary has the 69 keys the cards and memory section read');
 	eq(en['card.expand'], 'Show full plan', 'the English expand label');
 	eq(en['card.view'], 'View Plan', 'the English view label');
-	eq(en['card.buildMulti'], 'Build in Multi', 'the English label of the left Build button');
-	eq(en['card.buildDefault'], 'Build in Default', 'the English label of the right Build button');
-	eq(zh['card.buildMulti'], 'Build in Multi', 'the Chinese label keeps the button wording — it names an action the model also reads');
-	eq(zh['card.buildDefault'], 'Build in Default', 'the Chinese label of the right Build button');
-	eq(en['chip.mode.cursorPlan'], 'Cursor Plan', 'the chip names Cursor Plan');
-	eq(en['chip.mode.cursorMulti'], 'Cursor Multi', 'the chip names Cursor Multi');
-	eq(en['chip.mode.default'], 'default', 'the chip names the default mode');
+	eq(en['card.buildMulti'], 'Build in Multitask', 'the English label of the left Build button');
+	eq(en['card.buildDefault'], 'Build in Agent', 'the English label of the right Build button');
+	eq(zh['card.buildMulti'], 'Build in Multitask', 'the Chinese label keeps the button wording — it names an action the model also reads');
+	eq(zh['card.buildDefault'], 'Build in Agent', 'the Chinese label of the right Build button');
+	eq(en['chip.mode.cursorPlan'], 'Plan', 'the chip names Plan');
+	eq(en['chip.mode.cursorMulti'], 'Multitask', 'the chip names Multitask');
+	eq(en['chip.mode.default'], 'Agent', 'the chip names the default mode as Agent');
 	ok(typeof zh['chip.stageFailed'] === 'string' && zh['chip.stageFailed'].length > 0, 'the failed-stage hint exists, so a dropped chip click is visible');
 	const turnTail = registered.find((entry) => entry.options.name === 'conversation.chat.turnTail');
 	/** One PlanCard render, with the hook ordinal the fake useState keys on reset. */
@@ -990,7 +984,7 @@ if (clientSpec !== null) {
 	}
 	const textOf = (node) => (Array.isArray(node.children) ? node.children.join('') : String(node.children));
 	const buttons = buttonsOf(tree);
-	eq(buttons.map(textOf), ['Show full plan', 'View Plan', 'Build in Multi', 'Build in Default'], 'Multi sits left of Default in the action row');
+	eq(buttons.map(textOf), ['Show full plan', 'View Plan', 'Build in Multitask', 'Build in Agent'], 'Multitask sits left of Agent in the action row');
 	ok(buttons.every((button) => button.props.type === 'button'), 'every action is a real button element, so it is keyboard reachable');
 	eq(buttons[2].props.onClick(), undefined, 'a Build click returns undefined synchronously — the card shows its own spinner');
 	await flush();

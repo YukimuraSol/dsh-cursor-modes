@@ -86,11 +86,11 @@ eq(Object.hasOwn(prompts, 'renderChecklist'), false, 'renderChecklist is gone: t
 // would keep the two in sync.
 ok(!Object.hasOwn(prompts, 'default'), 'prompts.js carries no default export');
 
-const MULTI_EXPORTS = ['MULTI_ID', 'withTeamTails'];
+const MULTI_EXPORTS = ['MULTI_ID'];
 eq(
 	Object.keys(multiPrompt).sort().join(','),
 	MULTI_EXPORTS.slice().sort().join(','),
-	'multi-prompt.js exports exactly these two names'
+	'multi-prompt.js exports only MULTI_ID (withTeamTails removed)'
 );
 // 2026-11-16: the quota copies left with the quota mechanism itself. A brief or a
 // tool description reappearing here would mean a second home for "how many calls
@@ -322,12 +322,14 @@ ok(!DOC.includes('不要写太长'), 'the short-it-down nudge is gone');
 // "one-line overview" to "the plan itself". The old phrase is what made it read
 // as a summary, so its absence is asserted, not just left unasserted.
 ok(DOC.includes('这是计划本身，而不是计划摘要'), 'the design section is the plan itself, never a summary of it');
-ok(DOC.includes('说明具体会实现什么样的效果') && !DOC.includes('一两句概括改动'),
+ok(DOC.includes('说明具体的计划以及会实现什么样的效果') && !DOC.includes('一两句概括改动'),
 	'the design section says what the change will achieve, not the retired one-line overview phrase');
-ok(DOC.includes('具体的篇幅视情况而定') && DOC.includes('表达清楚需求即可') && !DOC.includes('越短越好'),
-	'the design section has no word limit and stays as specific as the change requires');
-ok(DOC.includes('但不要口语化') && !DOC.includes('越口语越好'),
-	'the design section keeps the one voice rule: plain, not colloquial');
+ok(DOC.includes('这是计划的主体部分，篇幅应占主导') && !DOC.includes('越短越好'),
+	'the design section is the dominant body of the plan');
+ok(DOC.includes('但不要过于口语化') && !DOC.includes('越口语越好'),
+	'the design section keeps the one voice rule: plain, not overly colloquial');
+ok(DOC.includes('## 验收断言') && DOC.includes('大致 5 行以内'),
+	'the sketch includes the 验收断言 section (~5 lines)');
 // The detail section: one anchor per line, each with its own check.
 ok(DOC.includes('逐行给出锚点'), 'the detail section is one anchor per line');
 ok(!DOC.includes('最多八条'), 'the eight-line cap is gone');
@@ -358,18 +360,10 @@ for (const marker of ['不做：', '复用：', '前提：']) {
 }
 ok(!E.includes('No emojis'), 'the no-emoji rule left with the fixed spec');
 
-// --- the voice constraint (2026-12-08: Chinese wording) ---------------------
-// Concise is not colloquial: the one register rule the prompt carries. Each
-// phrase below is load-bearing, and the three colloquial tells stay named.
-ok(E.includes('语言风格：平实、陈述式'), 'the prompt pins the register: plain and declarative');
-ok(E.includes('简洁不等于口语化'), 'and says brevity does not license a spoken voice');
-ok(E.includes('只陈述事实和将要发生的变化'), 'the register is defined by what it states');
-for (const aside of ['不要出现口头插话', '反问句', '不要第二人称闲聊', '不要夸大宣传']) {
-	ok(E.includes(aside), 'the voice rule names it: ' + aside);
-}
-for (const marker of ['说白了', '其实', '你看']) {
-	ok(E.includes(marker), 'the colloquial tell is named: ' + marker);
-}
+// --- discussion-first plan mode guidance (2026-12-19) -----------------------
+ok(E.includes('这个模式的核心不只是产出计划文档，更重要的是和用户一起把方案讨论清楚'), 'plan mode emphasizes discussion first');
+ok(E.includes('不要刚收到想法就急着甩出一份计划'), 'plan mode forbids rushing into create_plan');
+ok(E.includes('回复正文里也要先直接回应用户的讨论'), 'plan mode requires replying to user discussion even on plan-write turns');
 // --- the numbered rules the model acts on -----------------------------------
 ok(E.includes('不编造信息，进行推导时要有对应的依据'), 'item 5 marks an unknown instead of inventing a fact');
 ok(E.includes('亲自仔细调研相关的代码'), 'item 2 sends the model to the codebase itself');
@@ -377,7 +371,7 @@ ok(E.includes('用 ' + tick('ask_user_question') + ' 向用户询问具体意图
 ok(E.includes('对话中的「好的/同意」不代表批准执行'), 'item 8: a yes in chat approves nothing');
 ok(E.includes('将确认后的决定整合进计划并重新提交'), 'item 8 folds the confirmation into the plan instead of starting work');
 ok(E.includes('在规划阶段不要使用 ' + tick('todo_write')), 'item 9 keeps the checklist out of the planning pass');
-ok(E.includes('具体的篇幅视情况而定'), 'item 11 keeps the plan proportional');
+ok(E.includes('长度视改动需求而定'), 'technical details keep the plan proportional');
 ok(!E.includes('this deployment does not install it'), 'the retired exit_plan_mode sentence stays out of the entry set');
 
 // ===========================================================================
@@ -429,9 +423,9 @@ const RULES = prompts.MODE_RULES;
 const MULTI_HEAD = '## 当模式为 multitask 时';
 const MULTI_END = '\n\n</mode_rules>';
 const BASE = RULES.slice(RULES.indexOf(MULTI_HEAD), RULES.indexOf(MULTI_END));
-const TEAM = multiPrompt.withTeamTails(BASE);
 const OPENING = MULTI_HEAD;
 eq(multiPrompt.MULTI_ID, 'multi', 'MULTI_ID is the persisted mode id; renaming it orphans every session');
+eq(multiPrompt.withTeamTails, undefined, 'withTeamTails is removed: Agent Teams no longer alters MODE_RULES');
 eq(build.BUILD_TARGETS.multi, multiPrompt.MULTI_ID, 'the Build button and the mode id agree on "multi"');
 
 ok(BASE.startsWith(OPENING), 'the multitask section opens with the heading that names its mode');
@@ -467,31 +461,13 @@ ok(BASE.includes('用 ' + tick('subagent_fork') + ' 把自己复制为一个 wor
 ok(BASE.includes('并行不是目标，把整段活挪出前台才是。'), 'and closes on the goal, not on parallelism');
 ok(BASE.includes('派之前看一眼现在有谁在跑'), 'the roster sentence survives as a before-you-dispatch step');
 
-// --- the Agent Teams sentence is SPLICED per host, not baked in (v6) --------
-// The constant carries no board sentence at all, so a host without
-// `team_task_create` never reads a claim about a board; multi-prompt splices
-// one sentence behind the roster paragraph when the host mounts the tool.
-const ANCHOR_ROSTER = '而不是另起一个。';
-const BOARD_SENTENCE = ' 装了 Agent Teams 的实例还挂着一块共享任务板：把要做的事写成 '
-	+ tick('team_task_create') + ' 条目，派单时告诉子代理去板上认领。';
-eq(count(BASE, BOARD_SENTENCE), 0, 'the constant carries NO board sentence: it is spliced per host');
-eq(count(BASE, '共享任务板'), 0, 'and not even the phrase, in any wording');
-eq(count(TEAM, BOARD_SENTENCE), 1, 'the spliced variant carries it exactly once');
-eq(count(TEAM, '共享任务板'), 1, 'exactly one board sentence in the team variant');
-eq(multiPrompt.withTeamTails(BASE), TEAM, 'the exported splice is the one that produces the team variant');
-const RULES_TEAM = multiPrompt.withTeamTails(RULES);
-ok(RULES_TEAM !== RULES, 'applying it to the merged constant actually changes the text');
-eq(Buffer.byteLength(RULES_TEAM, 'utf8') - Buffer.byteLength(RULES, 'utf8'), Buffer.byteLength(BOARD_SENTENCE, 'utf8'), 'the variant is exactly the board sentence longer');
-eq(count(RULES_TEAM, BOARD_SENTENCE), 1, 'the merged team variant carries it exactly once');
-eq(RULES_TEAM.split(BOARD_SENTENCE).join(''), RULES, 'stripping the tail reconstructs MODE_RULES byte for byte');
-const at = (text, anchor) => text.indexOf(anchor);
-ok(at(TEAM, BOARD_SENTENCE) > at(TEAM, ANCHOR_ROSTER), 'it lands right after the roster sentence it belongs to');
-	ok(at(TEAM, BOARD_SENTENCE) > at(TEAM, '派之前看一眼现在有谁在跑'), 'it lands inside the closing paragraph, right after the roster anchor');
-eq(count(BASE, ANCHOR_ROSTER), 1, 'the splice anchor is a single occurrence in the constant');
-eq(count(TEAM, ANCHOR_ROSTER), 1, 'and the splice did not duplicate it');
+// --- Agent Teams board wording is completely removed (2026-12-19) -----------
+eq(count(BASE, '共享任务板'), 0, 'MODE_RULES never mentions a shared task board');
+eq(count(BASE, 'team_task_create'), 0, 'MODE_RULES never mentions team_task_create');
+eq(count(RULES, '共享任务板'), 0, 'the whole MODE_RULES constant never mentions a shared task board');
+eq(count(RULES, 'team_task_create'), 0, 'the whole MODE_RULES constant never mentions team_task_create');
 
-// Where the three long English tails used to go, the section now says what the
-// board is for in one Chinese sentence, and nothing else.
+// Where the three long English tails used to go, none may return.
 for (const retired of ['not a waiting room', 'not over-decomposition', 'This holds for teammates too',
 	'When the user explicitly asks for Agent Teams']) {
 	eq(count(BASE, retired), 0, 'the retired English team tail is gone: ' + retired);
@@ -502,20 +478,13 @@ ok(!BASE.includes('spawn_teammate'), 'the section never names spawn_teammate');
 const promptsSource = readFileSync(new URL('./lib/prompts.js', import.meta.url), 'utf8');
 eq(promptsSource.split('spawn_teammate').length - 1, 0, 'prompts.js never names spawn_teammate anywhere');
 
-// --- the byte budget, both variants -------------------------------------------
-// The literal as written in prompts.js (the ui-block placeholder left
-// unexpanded) is what the plan's code block measures: 12,782 bytes without the
-// board sentence; spliced, 12,936 (2026-12-03: +816 for the dispatched-plan rule;
-// 2026-12-05: +276 for plan-mode stop-exploring, single-approach, and reuse hints;
-// 2026-12-07: +175 for the dispatched-plan-is-out-of-the-card-choice premise).
-// The multitask section is 5,763 / 5,917
-// (2026-11-30: -2,463 of retire-work removed, +1,155 of fork-first text).
+// --- key structural invariants of the 2026-12-19 MODE_RULES -----------------
 const literal = RULES.replace(prompts.UI_BLOCK_SENTENCE, '${UI_BLOCK_SENTENCE}');
-const literalTeam = RULES_TEAM.replace(prompts.UI_BLOCK_SENTENCE, '${UI_BLOCK_SENTENCE}');
-	eq(Buffer.byteLength(literal, 'utf8'), 9353, 'the constant is 9,353 bytes (knowledge-base slimming): no board sentence baked in');
-	eq(Buffer.byteLength(literalTeam, 'utf8'), 9507, 'the spliced text is 9,507 bytes');
-	eq(Buffer.byteLength(BASE + MULTI_END, 'utf8'), 2801, 'the multitask section is 2,801 bytes of the constant');
-	eq(Buffer.byteLength(TEAM + MULTI_END, 'utf8'), 2955, 'and 2,955 bytes spliced');
+ok(RULES.includes('## Agent（agent）'), 'the default section is titled Agent（agent）');
+ok(RULES.includes('X 取 agent、plan、multitask 之一'), 'preamble lists agent, plan, multitask');
+ok(RULES.includes('不要刚收到想法就急着甩出一份计划'), 'plan section emphasizes discussing before writing a plan');
+ok(RULES.includes('## 验收断言'), 'plan structure includes 验收断言 section');
+eq(Buffer.byteLength(BASE + MULTI_END, 'utf8'), 2801, 'the multitask section is 2,801 bytes of the constant');
 eq(count(literal, '${UI_BLOCK_SENTENCE}'), 1, 'exactly one substitution point is left in the literal');
 
 // ===========================================================================
@@ -553,12 +522,11 @@ const OLD_BASE = 'Implement the plan as specified.'
 // it used to receive as a staged `todo/write` is now a section of the plan body,
 // so the click carries ONE extra sentence asking the agent to build its own list.
 const DEFAULT_TAIL = ' Start by turning the plan\'s execution-checklist section into your own todo list (`todo_write`), then execute it.';
-const OLD_DEFAULT = 'The user clicked "Build in Default". ' + OLD_BASE + DEFAULT_TAIL;
-const OLD_MULTI = 'The user clicked "Build in Multi". ' + OLD_BASE;
-// Frozen on lib/build.js: any change to the Default message is a change to what
-// every Default click says. The digest was re-frozen after the one intended edit
-// (the checklist sentence above); a second edit must show up as a red line here.
-const OLD_DEFAULT_SHA256 = 'f57b7e2aaa42d272b1d5970cda60584d433a022403f47486e7162d33e93c4d0c';
+const OLD_DEFAULT = 'The user clicked "Build in Agent". ' + OLD_BASE + DEFAULT_TAIL;
+const OLD_MULTI = 'The user clicked "Build in Multitask". ' + OLD_BASE;
+// Frozen on lib/build.js: any change to the Agent message is a change to what
+// every Build in Agent click says.
+const OLD_DEFAULT_SHA256 = '6898e556c5128c0d7004640a0c1394633dab8f22bbec836cab45cd2500dd7e90';
 const OLD_MULTI_SHA256 = '54a4a8a2c498e361f4ca94bf82bb66368d4d6b9f6186416eaaab47b352c85179';
 
 eq(build.BUILD_PATH, '/api/dsh-cursor-modes/build', 'the Build bridge path is the exact route the card posts to');
@@ -567,7 +535,7 @@ ok(Object.isFrozen(build.BUILD_LABELS), 'BUILD_LABELS is frozen');
 eq(JSON.stringify({ ...build.BUILD_TARGETS }), JSON.stringify({ multi: 'multi', default: 'default' }), 'BUILD_TARGETS maps each button to the mode switch stages');
 eq(
 	JSON.stringify({ ...build.BUILD_LABELS }),
-	JSON.stringify({ multi: 'Build in Multi', default: 'Build in Default' }),
+	JSON.stringify({ multi: 'Build in Multitask', default: 'Build in Agent' }),
 	'BUILD_LABELS are the two button labels the user actually pressed'
 );
 eq(Object.keys(build.BUILD_TARGETS).sort().join(','), 'default,multi', 'exactly two choices exist');
@@ -575,9 +543,9 @@ eq(Object.keys(build.BUILD_TARGETS).sort().join(','), 'default,multi', 'exactly 
 const defaultText = build.buildText('default');
 const multiText = build.buildText('multi');
 
-eq(defaultText, OLD_DEFAULT, 'Build in Default is the base plus the one checklist sentence, byte-for-byte');
-eq(sha256(defaultText), OLD_DEFAULT_SHA256, 'Build in Default\'s sha256 matches the frozen digest');
-eq(defaultText.length, 372, 'Build in Default has the length that digest implies');
+eq(defaultText, OLD_DEFAULT, 'Build in Agent is the base plus the one checklist sentence, byte-for-byte');
+eq(sha256(defaultText), OLD_DEFAULT_SHA256, 'Build in Agent\'s sha256 matches the frozen digest');
+eq(defaultText.length, 370, 'Build in Agent has the length that digest implies');
 ok(multiText.includes(HANDOFF), 'Build in Multi carries the handoff sentence in full');
 eq(count(multiText, HANDOFF), 1, 'Build in Multi carries the handoff sentence exactly once');
 ok(!defaultText.includes(HANDOFF), 'Build in Default does not carry the handoff sentence');
@@ -608,16 +576,16 @@ eq(multiText.replace(' ' + HANDOFF, ''), OLD_MULTI, 'stripping the tail leaves t
 // "Multi" is two characters shorter than "Default", so the delta is the tail
 // plus one space minus that: anything else means a second edit slipped in.
 const LABEL_DELTA = build.BUILD_LABELS.default.length - build.BUILD_LABELS.multi.length;
-eq(LABEL_DELTA, 2, 'the label delta is measured, not assumed');
+eq(LABEL_DELTA, -4, 'the label delta is measured ("Build in Agent" - "Build in Multitask" = -4)');
 eq(
 	multiText.length - defaultText.length,
 	1 + HANDOFF.length - LABEL_DELTA - DEFAULT_TAIL.length,
-	'the only differences are the label word, the handoff tail and the one Default sentence'
+	'the only differences are the label word, the handoff tail and the one Agent sentence'
 );
 ok(sha256(multiText) !== OLD_MULTI_SHA256, 'the multi text is no longer the silent pre-change rendering');
 eq(sha256(multiText), sha256(OLD_MULTI + ' ' + HANDOFF), 'multi hashes as old multi plus exactly the handoff tail');
-ok(multiText.startsWith('The user clicked "Build in Multi".'), 'multi still opens with the clicked label line');
-ok(defaultText.startsWith('The user clicked "Build in Default".'), 'default still opens with the clicked label line');
+ok(multiText.startsWith('The user clicked "Build in Multitask".'), 'multi still opens with the clicked label line');
+ok(defaultText.startsWith('The user clicked "Build in Agent".'), 'default still opens with the clicked label line');
 eq(
 	multiText.slice(multiText.indexOf(OLD_BASE)),
 	OLD_BASE + ' ' + HANDOFF,
@@ -647,11 +615,11 @@ eq(message.content[0].type, 'text', 'that part is text');
 eq(message.content[0].text, defaultText, 'the message body is buildText(choice)');
 eq(message.source.kind, 'cursor-plan', 'the message is stamped as this plugin\'s notice');
 eq(message.source.form, 'notice', 'the form is notice, the shape the retired command path used');
-eq(message.source.summary, 'The user clicked Build in Default.', 'the summary names the button in the projection');
+eq(message.source.summary, 'The user clicked Build in Agent.', 'the summary names the button in the projection');
 ok(typeof message.id === 'string' && message.id.length > 0, 'the message carries an id');
 const multiMessage = build.buildMessage('multi');
 eq(multiMessage.content[0].text, multiText, 'the multi message body is the multi text');
-eq(multiMessage.source.summary, 'The user clicked Build in Multi.', 'the multi summary names the multi button');
+eq(multiMessage.source.summary, 'The user clicked Build in Multitask.', 'the multi summary names the multi button');
 ok(multiMessage.id !== message.id, 'two clicks are two messages, not one replayed id');
 
 // --- the bridge route -------------------------------------------------------

@@ -28,8 +28,6 @@ import { GATE_BRIDGE_PREFIX, GATE_SETTINGS_NS, installGateSection, makeGateRoute
 // The event name is read from the projection, never re-spelled here: the merged
 // plugin appends ONE cursormodes/state per switch, and an event rename that this
 // file hard-coded would silently leave the fake session folding nothing.
-import { withTeamTails } from './lib/multi-prompt.js';
-import { boardOf } from './lib/board.js';
 import { MODE_EVENT, MODE_KEY, MODE_RECORD, PLAN_DOC_RECORD, setModeEventAppend } from './lib/projection.js';
 import { MODE_RULES, UI_BLOCK_SENTENCE, UI_BLOCK_SENTENCE_WITHOUT_TOOL } from './lib/prompts.js';
 import * as planModule from './lib/plan.js';
@@ -706,8 +704,13 @@ ok((enterMulti.messages ?? []).some((m) => /The user switched this session to mu
 eq(multiSection?.text({ agent: teamAgent }), '', 'and still empty inside multi mode: the rules are rendered once, by the constant');
 	ok(MODE_RULES.includes('绝不要在等待运行中的子代理完成时挂起或休眠'), 'the multitask rules are in the constant verbatim');
 ok(!MODE_RULES.includes('spawn_teammate'), 'the board sentence names the task board, never spawn_teammate');
-eq(MODE_RULES.split('共享任务板').length - 1, 0, 'the constant carries NO board sentence: it is spliced per host');
-eq(withTeamTails(MODE_RULES).split('共享任务板').length - 1, 1, 'the splice adds it exactly once');
+eq(MODE_RULES.split('共享任务板').length - 1, 0, 'the constant carries NO board sentence');
+eq(MODE_RULES.split('team_task_create').length - 1, 0, 'the constant never mentions team_task_create');
+installed.team_task_create = true;
+installed.team_enabled = true;
+eq(planSection?.text({ agent: teamAgent }), MODE_RULES, 'enabling Agent Teams does NOT alter MODE_RULES');
+installed.team_task_create = false;
+installed.team_enabled = false;
 for (const retired of ['This holds for teammates too', 'not over-decomposition', 'When the user explicitly asks for Agent Teams']) {
 	eq(MODE_RULES.split(retired).length - 1, 0, 'the retired English team tail is gone: ' + retired);
 }
@@ -747,12 +750,12 @@ const multiLines = modeMarkerText('multi').split('\n');
 eq(multiLines.length, 3, 'unit: the marker has three lines (tag + rule + workstyle anchor)');
 eq(multiLines[2], WORKSTYLE_MARKER_LINE, 'unit: the workstyle anchor is line 3, with no memory line above it');
 eq(modeMarkerText('multi', '4f5909b6').split('\n').length, 3, 'unit: a short code no longer adds a line');
-// The action line's byte budget: 227 bytes after the 2026-11-30 change, which
-// dropped the reuse clause and named the fork as the way to dispatch.
-eq(Buffer.byteLength(multiLines[1], 'utf8'), 237,
-	'unit: the multitask action line is 237 bytes');
-	eq(Buffer.byteLength(modeMarkerText('plan').split('\n')[1], 'utf8'), 141,
-	'unit: the plan action line is 141 bytes');
+eq(multiLines[1], '按 multitask 的准则行动：对接用户，将现有的任务用 subagent_fork 交给子代理；记忆索引与 project.md 已在上下文，更新走 add/edit_memory；派活时先让每个子代理把清单建成自己的 todo 再动手',
+	'unit: the multitask action line matches verbatim');
+eq(modeMarkerText('plan').split('\n')[1], '按 plan 的准则行动：和用户进行充分的讨论规划互动，方案成熟时主动写计划，不要执行；计划里只写最终期望的效果，不复述研讨过程；同一个尚未派发的规划过程中，对计划的更正不要再调用 create_plan，而是用 edit 工具直接在原有计划文件上修改，修改后检验计划中是否残留过时信息或前后冲突。',
+	'unit: the plan action line matches verbatim');
+eq(modeMarkerText('default').split('\n')[0], '<当前模式>agent</当前模式>', 'unit: default mode marker uses agent');
+eq(modeMarkerText('default').split('\n')[1], '按 agent 准则行动：亲自完成任务。', 'unit: agent action line matches verbatim');
 // The appended clause is the third of the four places the checklist discipline is
 // said out loud (Build tail, mode rules, marker); its wording must not drift.
 ok(multiLines[1].endsWith('；派活时先让每个子代理把清单建成自己的 todo 再动手'),
